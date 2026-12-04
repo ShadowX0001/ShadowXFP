@@ -8,6 +8,7 @@ import org.bukkit.configuration.ConfigurationSection;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
 import org.bukkit.event.server.ServerListPingEvent;
+import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scheduler.BukkitTask;
 
@@ -86,6 +87,11 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
                     .replace("%fake%", String.valueOf(fakePlayers.size()));
             player.setPlayerListHeaderFooter(header, footer);
         }
+    }
+
+    @EventHandler
+    public void onPlayerJoin(PlayerJoinEvent event) {
+        Bukkit.getScheduler().runTask(this, this::refreshTab);
     }
 
     @EventHandler
