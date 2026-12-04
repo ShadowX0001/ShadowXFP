@@ -14,6 +14,7 @@ import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerPl
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerPlayerInfoUpdate;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerWaypoint;
 import net.kyori.adventure.text.Component;
+import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
 import org.bukkit.Material;
@@ -106,7 +107,7 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
 
     private void loadPlayers() {
         fakePlayers.clear();
-        for (String name : getConfig().getStringList("players")) {
+        if (getConfig().getBoolean("settings.persist-players", true)) for (String name : getConfig().getStringList("players")) {
             if (validName(name)) fakePlayers.put(name, new FakeData(name, uuidFor(name)));
         }
         for (FakeData fake : fakePlayers.values()) {
@@ -120,7 +121,8 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
     }
 
     private void savePlayers() {
-        getConfig().set("players", new ArrayList<>(fakePlayers.keySet()));
+        if (getConfig().getBoolean("settings.persist-players", true)) getConfig().set("players", new ArrayList<>(fakePlayers.keySet()));
+        else getConfig().set("players", null);
         saveConfig();
         saveStats();
     }
@@ -150,8 +152,11 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
     private void refreshAllViewers() {
         for (Player viewer : Bukkit.getOnlinePlayers()) {
             refreshTabHeader(viewer);
-            if (packetEventsReady && getConfig().getBoolean("settings.tab.enabled", true)) {
-                for (FakeData fake : fakePlayers.values()) { sendTabAdd(viewer, fake); sendWaypoint(viewer, fake, true); }
+            if (packetEventsReady) {
+                for (FakeData fake : fakePlayers.values()) {
+                    if (getConfig().getBoolean("settings.tab.enabled", true)) sendTabAdd(viewer, fake);
+                    sendWaypoint(viewer, fake, true);
+                }
             }
         }
     }
@@ -187,7 +192,7 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
             WrapperPlayServerPlayerInfoUpdate.PlayerInfo info =
                     new WrapperPlayServerPlayerInfoUpdate.PlayerInfo(profile, true,
                             getConfig().getInt("settings.tab.display-ping", 42),
-                            GameMode.SURVIVAL, Component.text(color(getConfig().getString("settings.tab.display-name", "&b%player%")
+                            GameMode.SURVIVAL, LegacyComponentSerializer.legacySection().deserialize(color(getConfig().getString("settings.tab.display-name", "&b%player%")
                                     .replace("%player%", fake.name()))), null);
             WrapperPlayServerPlayerInfoUpdate packet = new WrapperPlayServerPlayerInfoUpdate(
                     EnumSet.of(
@@ -203,7 +208,8 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
     }
 
     private void sendWaypoint(Player viewer, FakeData fake, boolean track) {
-        if (!packetEventsReady || !getConfig().getBoolean("settings.locator.enabled", false) || !viewer.isOnline()) return;
+        if (!packetEventsReady || !viewer.isOnline()) return;
+        if (track && !getConfig().getBoolean("settings.locator.enabled", false)) return;
         String path = "locator." + fake.name();
         if (!getConfig().contains(path + ".x") || !getConfig().contains(path + ".y") || !getConfig().contains(path + ".z")) return;
         try {
@@ -301,6 +307,8 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
             List<String> messages = getConfig().getStringList("settings.activity.messages");
             if (!messages.isEmpty()) broadcast(messages.get(random.nextInt(messages.size())).replace("%player%", fake.name()));
         }
+        stats.set(key(fake) + ".playtime", stats.getLong(key(fake) + ".playtime") + Math.max(1L, getConfig().getLong("settings.activity.interval-seconds", 180L) / 60L));
+        saveStats();
         if (getConfig().getBoolean("settings.activity.random-advancements", true)
                 && random.nextInt(100) < clamp(getConfig().getInt("settings.activity.advancement-chance-percent", 12))) {
             List<String> advancements = getConfig().getStringList("settings.activity.advancements");
@@ -319,7 +327,7 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
         FakeData fake = list.get(random.nextInt(list.size()));
         double min = Math.max(0.0, getConfig().getDouble("settings.activity.economy-min", 1.0));
         double max = Math.max(min, getConfig().getDouble("settings.activity.economy-max", 25.0));
-        double amount = min + ThreadLocalRandom.current().nextDouble(Math.max(0.0001, max - min));
+        double amount = max <= min ? min : min + ThreadLocalRandom.current().nextDouble(max - min);
         String path = key(fake) + ".balance";
         stats.set(path, stats.getDouble(path) + amount);
         saveStats();
@@ -332,8 +340,11 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
         Bukkit.getScheduler().runTask(this, () -> {
             Player player = event.getPlayer();
             refreshTabHeader(player);
-            if (packetEventsReady && getConfig().getBoolean("settings.tab.enabled", true)) {
-                for (FakeData fake : fakePlayers.values()) { sendTabAdd(player, fake); sendWaypoint(player, fake, true); }
+            if (packetEventsReady) {
+                for (FakeData fake : fakePlayers.values()) {
+                    if (getConfig().getBoolean("settings.tab.enabled", true)) sendTabAdd(player, fake);
+                    sendWaypoint(player, fake, true);
+                }
             }
         });
     }
@@ -436,6 +447,8 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
             refreshTabHeader(viewer);
         }
         stats.set(key(fake), null);
+        getConfig().set("skins." + fake.name(), null);
+        getConfig().set("locator." + fake.name(), null);
         savePlayers();
         announceLeave(fake);
         raw(sender, getConfig().getString("messages.removed", "&aRemoved virtual player &f%player%&a.").replace("%player%", fake.name()));
@@ -464,7 +477,7 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
     @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
         if (args.length == 0 || args[0].equalsIgnoreCase("help")) {
-            raw(sender, "&bCommands: &fcreate <name>, remove <name>, join <name>, leave <name>, list, chat <name> <message>, gui, balance <name>, deposit <name> <amount>, setbalance <name> <amount>, top, advancement <name> <id>, skin <name> <texture-value> [signature], locator <name> <x> <y> <z>, unlocator <name>, reload, info");
+            raw(sender, "&bCommands: &fcreate <name>, remove <name>, join <name>, leave <name>, list, chat <name> <message>, gui, stats <name>, balance <name>, deposit <name> <amount>, setbalance <name> <amount>, top [balance|advancements|playtime], advancement <name> <id>, skin <name> <texture-value> [signature], locator <name> <x> <y> <z>, unlocator <name>, reload, info");
             return true;
         }
         if (!sender.hasPermission("shadowxfp.admin") && !args[0].equalsIgnoreCase("list")
@@ -495,7 +508,7 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
                 if (sender instanceof Player player) openGui(player);
                 else raw(sender, "&cOnly players can open the GUI.");
             }
-            case "balance" -> {
+            case "stats" -> {\n                if (args.length < 2) { raw(sender, "&cUsage: /shadowxfp stats <name>"); return true; }\n                FakeData fake = find(args[1]);\n                if (fake == null) { msg(sender, "messages.not-found", "&cNot found."); return true; }\n                raw(sender, "&bStats for " + fake.name());\n                raw(sender, "&7Balance: &a" + String.format(Locale.US, "%.2f", stats.getDouble(key(fake) + ".balance")));\n                raw(sender, "&7Advancements: &f" + stats.getInt(key(fake) + ".advancements"));\n                raw(sender, "&7Simulated playtime: &f" + stats.getLong(key(fake) + ".playtime") + " minutes");\n            }\n            case "balance" -> {
                 if (args.length < 2) { raw(sender, "&cUsage: /shadowxfp balance <name>"); return true; }
                 FakeData fake = find(args[1]);
                 if (fake == null) { msg(sender, "messages.not-found", "&cNot found."); return true; }
@@ -587,8 +600,8 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
 
     @Override
     public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
-        if (args.length == 1) return partial(List.of("help", "create", "remove", "join", "leave", "list", "chat", "gui", "balance", "deposit", "setbalance", "top", "advancement", "skin", "locator", "unlocator", "reload", "info"), args[0]);
-        if (args.length == 2 && Set.of("remove", "leave", "chat", "balance", "deposit", "setbalance", "advancement", "skin", "locator", "unlocator").contains(args[0].toLowerCase(Locale.ROOT)))
+        if (args.length == 1) return partial(List.of("help", "create", "remove", "join", "leave", "list", "chat", "gui", "stats", "balance", "deposit", "setbalance", "top", "advancement", "skin", "locator", "unlocator", "reload", "info"), args[0]);
+        if (args.length == 2 && Set.of("remove", "leave", "chat", "stats", "balance", "deposit", "setbalance", "advancement", "skin", "locator", "unlocator").contains(args[0].toLowerCase(Locale.ROOT)))
             return partial(new ArrayList<>(fakePlayers.keySet()), args[1]);
         return Collections.emptyList();
     }
