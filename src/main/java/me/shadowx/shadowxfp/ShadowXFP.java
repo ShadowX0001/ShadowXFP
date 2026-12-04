@@ -1,20 +1,6 @@
 package me.shadowx.shadowxfp;
 
 import com.destroystokyo.paper.event.server.PaperServerListPingEvent;
-import com.github.retrooper.packetevents.PacketEvents;
-import com.github.retrooper.packetevents.protocol.player.GameMode;
-import com.github.retrooper.packetevents.protocol.player.UserProfile;
-import com.github.retrooper.packetevents.protocol.color.Color;
-import com.github.retrooper.packetevents.protocol.world.waypoint.TrackedWaypoint;
-import com.github.retrooper.packetevents.protocol.world.waypoint.Vec3iWaypointInfo;
-import com.github.retrooper.packetevents.protocol.world.waypoint.WaypointIcon;
-import com.github.retrooper.packetevents.util.Either;
-import com.github.retrooper.packetevents.util.Vector3i;
-import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerPlayerInfoRemove;
-import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerPlayerInfoUpdate;
-import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerWaypoint;
-import net.kyori.adventure.text.Component;
-import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
 import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
 import org.bukkit.Material;
@@ -44,7 +30,6 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
-import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
@@ -65,6 +50,7 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
     private BukkitTask activityTask;
     private BukkitTask economyTask;
     private boolean packetEventsReady;
+    private Object packetBridge;
 
     private record FakeData(String name, UUID uuid) {}
 
@@ -73,7 +59,7 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
         saveDefaultConfig();
         loadStats();
         loadPlayers();
-        packetEventsReady = Bukkit.getPluginManager().isPluginEnabled("packetevents");
+        packetEventsReady = initializePacketBridge();
         Bukkit.getPluginManager().registerEvents(this, this);
         refreshAllViewers();
         startTasks();
@@ -171,67 +157,49 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
         viewer.setPlayerListHeaderFooter(header, footer);
     }
 
-    private void sendTabAdd(Player viewer, FakeData fake) {
-        if (!packetEventsReady || !viewer.isOnline()) return;
-        try {
-            UserProfile profile = new UserProfile(fake.uuid(), fake.name());
-            String skinValue = getConfig().getString("skins." + fake.name() + ".value", "");
-            String skinSignature = getConfig().getString("skins." + fake.name() + ".signature", "");
-            if (getConfig().getBoolean("skins.enabled", true) && !skinValue.isBlank()) {
-                try {
-                    Class<?> propertyClass = Class.forName("com.github.retrooper.packetevents.protocol.player.TextureProperty");
-                    Object property = propertyClass.getConstructor(String.class, String.class, String.class)
-                            .newInstance("textures", skinValue, skinSignature);
-                    @SuppressWarnings("unchecked")
-                    List<Object> properties = (List<Object>) (List<?>) profile.getTextureProperties();
-                    properties.add(property);
-                } catch (ReflectiveOperationException ex) {
-                    getLogger().warning("Could not apply configured skin for " + fake.name() + ": " + ex.getMessage());
-                }
-            }
-            WrapperPlayServerPlayerInfoUpdate.PlayerInfo info =
-                    new WrapperPlayServerPlayerInfoUpdate.PlayerInfo(profile, true,
-                            getConfig().getInt("settings.tab.display-ping", 42),
-                            GameMode.SURVIVAL, LegacyComponentSerializer.legacySection().deserialize(color(getConfig().getString("settings.tab.display-name", "&b%player%")
-                                    .replace("%player%", fake.name()))), null);
-            WrapperPlayServerPlayerInfoUpdate packet = new WrapperPlayServerPlayerInfoUpdate(
-                    EnumSet.of(
-                            WrapperPlayServerPlayerInfoUpdate.Action.ADD_PLAYER,
-                            WrapperPlayServerPlayerInfoUpdate.Action.UPDATE_LISTED,
-                            WrapperPlayServerPlayerInfoUpdate.Action.UPDATE_LATENCY,
-                            WrapperPlayServerPlayerInfoUpdate.Action.UPDATE_DISPLAY_NAME
-                    ), info);
-            PacketEvents.getAPI().getPlayerManager().sendPacket(viewer, packet);
-        } catch (Throwable ex) {
-            getLogger().warning("TAB profile send failed for " + fake.name() + ": " + ex.getMessage());
+    private boolean initializePacketBridge() {
+        if (!Bukkit.getPluginManager().isPluginEnabled("packetevents")) {
+            getLogger().warning("PacketEvents not found. ShadowXFP will run without TAB fake profiles and locator markers.");
+            return false;
         }
+        try {
+            Class<?> bridgeClass = Class.forName(
+                    "me.shadowx.shadowxfp.PacketEventsBridge", true, getClass().getClassLoader());
+            packetBridge = bridgeClass.getConstructor(ShadowXFP.class).newInstance(this);
+            getLogger().info("PacketEvents integration initialized.");
+            return true;
+        } catch (Throwable ex) {
+            packetBridge = null;
+            getLogger().warning("PacketEvents integration unavailable; core plugin will continue loading: " + ex);
+            return false;
+        }
+    }
+
+    private void invokePacketBridge(String method, Class<?>[] parameterTypes, Object... arguments) {
+        if (packetBridge == null) return;
+        try {
+            packetBridge.getClass().getMethod(method, parameterTypes).invoke(packetBridge, arguments);
+        } catch (ReflectiveOperationException | LinkageError ex) {
+            getLogger().warning("PacketEvents " + method + " failed: " + ex.getMessage());
+        }
+    }
+
+    private void sendTabAdd(Player viewer, FakeData fake) {
+        invokePacketBridge("sendTabAdd",
+                new Class<?>[]{Player.class, String.class, UUID.class},
+                viewer, fake.name(), fake.uuid());
     }
 
     private void sendWaypoint(Player viewer, FakeData fake, boolean track) {
-        if (!packetEventsReady || !viewer.isOnline()) return;
-        if (track && !getConfig().getBoolean("settings.locator.enabled", false)) return;
-        String path = "locator." + fake.name();
-        if (!getConfig().contains(path + ".x") || !getConfig().contains(path + ".y") || !getConfig().contains(path + ".z")) return;
-        try {
-            TrackedWaypoint waypoint = new TrackedWaypoint(Either.createLeft(fake.uuid()),
-                    new WaypointIcon(WaypointIcon.ICON_STYLE_DEFAULT, new Color(0, 170, 255)),
-                    new Vec3iWaypointInfo(new Vector3i(getConfig().getInt(path + ".x"), getConfig().getInt(path + ".y"), getConfig().getInt(path + ".z"))));
-            WrapperPlayServerWaypoint.Operation operation = track
-                    ? WrapperPlayServerWaypoint.Operation.TRACK : WrapperPlayServerWaypoint.Operation.UNTRACK;
-            PacketEvents.getAPI().getPlayerManager().sendPacket(viewer, new WrapperPlayServerWaypoint(operation, waypoint));
-        } catch (Throwable ex) {
-            getLogger().warning("Locator marker update failed for " + fake.name() + ": " + ex.getMessage());
-        }
+        invokePacketBridge("sendWaypoint",
+                new Class<?>[]{Player.class, String.class, UUID.class, boolean.class},
+                viewer, fake.name(), fake.uuid(), track);
     }
 
     private void sendTabRemove(Player viewer, FakeData fake) {
-        if (!packetEventsReady || !viewer.isOnline()) return;
-        try {
-            PacketEvents.getAPI().getPlayerManager().sendPacket(viewer,
-                    new WrapperPlayServerPlayerInfoRemove(fake.uuid()));
-        } catch (Throwable ex) {
-            getLogger().fine("TAB profile remove failed: " + ex.getMessage());
-        }
+        invokePacketBridge("sendTabRemove",
+                new Class<?>[]{Player.class, UUID.class},
+                viewer, fake.uuid());
     }
 
     private void applyDefaultRank(FakeData fake) {
