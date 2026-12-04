@@ -47,6 +47,8 @@ settings:
     starting-balance: 100.0
   skins:
     enabled: true
+  locator:
+    enabled: true
     # Per-player texture properties are stored in skins.<player>.value and skins.<player>.signature
   gui:
     title: "&8ShadowXFP &7» &bVirtual Players"
