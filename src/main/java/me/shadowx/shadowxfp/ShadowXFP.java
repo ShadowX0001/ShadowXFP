@@ -4,8 +4,15 @@ import com.destroystokyo.paper.event.server.PaperServerListPingEvent;
 import com.github.retrooper.packetevents.PacketEvents;
 import com.github.retrooper.packetevents.protocol.player.GameMode;
 import com.github.retrooper.packetevents.protocol.player.UserProfile;
+import com.github.retrooper.packetevents.protocol.color.Color;
+import com.github.retrooper.packetevents.protocol.world.waypoint.TrackedWaypoint;
+import com.github.retrooper.packetevents.protocol.world.waypoint.Vec3iWaypointInfo;
+import com.github.retrooper.packetevents.protocol.world.waypoint.WaypointIcon;
+import com.github.retrooper.packetevents.util.Either;
+import com.github.retrooper.packetevents.util.Vector3i;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerPlayerInfoRemove;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerPlayerInfoUpdate;
+import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerWaypoint;
 import net.kyori.adventure.text.Component;
 import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
@@ -79,7 +86,7 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
     public void onDisable() {
         cancelTasks();
         for (Player viewer : Bukkit.getOnlinePlayers()) {
-            for (FakeData fake : fakePlayers.values()) sendTabRemove(viewer, fake);
+            for (FakeData fake : fakePlayers.values()) { sendWaypoint(viewer, fake, false); sendTabRemove(viewer, fake); }
             viewer.setPlayerListHeaderFooter("", "");
         }
         saveStats();
@@ -144,7 +151,7 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
         for (Player viewer : Bukkit.getOnlinePlayers()) {
             refreshTabHeader(viewer);
             if (packetEventsReady && getConfig().getBoolean("settings.tab.enabled", true)) {
-                for (FakeData fake : fakePlayers.values()) sendTabAdd(viewer, fake);
+                for (FakeData fake : fakePlayers.values()) { sendTabAdd(viewer, fake); sendWaypoint(viewer, fake, true); }
             }
         }
     }
@@ -192,6 +199,22 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
             PacketEvents.getAPI().getPlayerManager().sendPacket(viewer, packet);
         } catch (Throwable ex) {
             getLogger().warning("TAB profile send failed for " + fake.name() + ": " + ex.getMessage());
+        }
+    }
+
+    private void sendWaypoint(Player viewer, FakeData fake, boolean track) {
+        if (!packetEventsReady || !getConfig().getBoolean("settings.locator.enabled", false) || !viewer.isOnline()) return;
+        String path = "locator." + fake.name();
+        if (!getConfig().contains(path + ".x") || !getConfig().contains(path + ".y") || !getConfig().contains(path + ".z")) return;
+        try {
+            TrackedWaypoint waypoint = new TrackedWaypoint(Either.createLeft(fake.uuid()),
+                    new WaypointIcon(WaypointIcon.ICON_STYLE_DEFAULT, new Color(0, 170, 255)),
+                    new Vec3iWaypointInfo(new Vector3i(getConfig().getInt(path + ".x"), getConfig().getInt(path + ".y"), getConfig().getInt(path + ".z"))));
+            WrapperPlayServerWaypoint.Operation operation = track
+                    ? WrapperPlayServerWaypoint.Operation.TRACK : WrapperPlayServerWaypoint.Operation.UNTRACK;
+            PacketEvents.getAPI().getPlayerManager().sendPacket(viewer, new WrapperPlayServerWaypoint(operation, waypoint));
+        } catch (Throwable ex) {
+            getLogger().warning("Locator marker update failed for " + fake.name() + ": " + ex.getMessage());
         }
     }
 
@@ -310,12 +333,12 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
             Player player = event.getPlayer();
             refreshTabHeader(player);
             if (packetEventsReady && getConfig().getBoolean("settings.tab.enabled", true)) {
-                for (FakeData fake : fakePlayers.values()) sendTabAdd(player, fake);
+                for (FakeData fake : fakePlayers.values()) { sendTabAdd(player, fake); sendWaypoint(player, fake, true); }
             }
         });
     }
 
-    @EventHandler(priority = EventPriority.MONITOR)
+    @EventHandler(priority = EventPriority.HIGH)
     public void onPing(PaperServerListPingEvent event) {
         if (!getConfig().getBoolean("settings.server-list.enabled", true)) return;
         if (getConfig().getBoolean("settings.server-list.include-count", true) && event.getNumPlayers() >= 0) {
@@ -408,6 +431,7 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
         if (fake == null) { msg(sender, "messages.not-found", "&cVirtual player not found."); return; }
         fakePlayers.remove(fake.name());
         for (Player viewer : Bukkit.getOnlinePlayers()) {
+            sendWaypoint(viewer, fake, false);
             sendTabRemove(viewer, fake);
             refreshTabHeader(viewer);
         }
@@ -430,6 +454,7 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
         applyDefaultRank(fake);
         for (Player viewer : Bukkit.getOnlinePlayers()) {
             if (getConfig().getBoolean("settings.tab.enabled", true)) sendTabAdd(viewer, fake);
+            sendWaypoint(viewer, fake, true);
             refreshTabHeader(viewer);
         }
         announceJoin(fake);
@@ -439,7 +464,7 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
     @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
         if (args.length == 0 || args[0].equalsIgnoreCase("help")) {
-            raw(sender, "&bCommands: &fcreate <name>, remove <name>, join <name>, leave <name>, list, chat <name> <message>, gui, balance <name>, deposit <name> <amount>, setbalance <name> <amount>, top, advancement <name> <id>, skin <name> <texture-value> [signature], reload, info");
+            raw(sender, "&bCommands: &fcreate <name>, remove <name>, join <name>, leave <name>, list, chat <name> <message>, gui, balance <name>, deposit <name> <amount>, setbalance <name> <amount>, top, advancement <name> <id>, skin <name> <texture-value> [signature], locator <name> <x> <y> <z>, unlocator <name>, reload, info");
             return true;
         }
         if (!sender.hasPermission("shadowxfp.admin") && !args[0].equalsIgnoreCase("list")
@@ -519,7 +544,7 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
                 }
                 raw(sender, "&aSkin texture saved for &f" + fake.name() + "&a. Reconnect clients if it does not refresh.");
             }
-            case "reload" -> {
+            case "locator" -> {\n                if (args.length < 5) { raw(sender, "&cUsage: /shadowxfp locator <name> <x> <y> <z>"); return true; }\n                FakeData fake = find(args[1]);\n                if (fake == null) { msg(sender, "messages.not-found", "&cNot found."); return true; }\n                try {\n                    String path = "locator." + fake.name();\n                    getConfig().set(path + ".x", Integer.parseInt(args[2]));\n                    getConfig().set(path + ".y", Integer.parseInt(args[3]));\n                    getConfig().set(path + ".z", Integer.parseInt(args[4]));\n                    saveConfig();\n                    for (Player viewer : Bukkit.getOnlinePlayers()) sendWaypoint(viewer, fake, true);\n                    raw(sender, "&aVirtual locator marker updated for &f" + fake.name());\n                } catch (NumberFormatException ex) { raw(sender, "&cCoordinates must be whole numbers."); }\n            }\n            case "unlocator" -> {\n                if (args.length < 2) { raw(sender, "&cUsage: /shadowxfp unlocator <name>"); return true; }\n                FakeData fake = find(args[1]);\n                if (fake == null) { msg(sender, "messages.not-found", "&cNot found."); return true; }\n                for (Player viewer : Bukkit.getOnlinePlayers()) sendWaypoint(viewer, fake, false);\n                getConfig().set("locator." + fake.name(), null);\n                saveConfig();\n                raw(sender, "&aVirtual locator marker removed for &f" + fake.name());\n            }\n            case "reload" -> {
                 reloadConfig();
                 loadPlayers();
                 startTasks();
@@ -540,7 +565,7 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
     @Override
     public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
         if (args.length == 1) return partial(List.of("help", "create", "remove", "join", "leave", "list", "chat", "gui", "balance", "deposit", "setbalance", "top", "advancement", "skin", "reload", "info"), args[0]);
-        if (args.length == 2 && Set.of("remove", "leave", "chat", "balance", "deposit", "setbalance", "advancement", "skin").contains(args[0].toLowerCase(Locale.ROOT)))
+        if (args.length == 2 && Set.of("remove", "leave", "chat", "balance", "deposit", "setbalance", "advancement", "skin", "locator", "unlocator").contains(args[0].toLowerCase(Locale.ROOT)))
             return partial(new ArrayList<>(fakePlayers.keySet()), args[1]);
         return Collections.emptyList();
     }
