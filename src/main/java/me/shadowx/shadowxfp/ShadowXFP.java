@@ -508,7 +508,16 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
                 if (sender instanceof Player player) openGui(player);
                 else raw(sender, "&cOnly players can open the GUI.");
             }
-            case "stats" -> {\n                if (args.length < 2) { raw(sender, "&cUsage: /shadowxfp stats <name>"); return true; }\n                FakeData fake = find(args[1]);\n                if (fake == null) { msg(sender, "messages.not-found", "&cNot found."); return true; }\n                raw(sender, "&bStats for " + fake.name());\n                raw(sender, "&7Balance: &a" + String.format(Locale.US, "%.2f", stats.getDouble(key(fake) + ".balance")));\n                raw(sender, "&7Advancements: &f" + stats.getInt(key(fake) + ".advancements"));\n                raw(sender, "&7Simulated playtime: &f" + stats.getLong(key(fake) + ".playtime") + " minutes");\n            }\n            case "balance" -> {
+            case "stats" -> {
+                if (args.length < 2) { raw(sender, "&cUsage: /shadowxfp stats <name>"); return true; }
+                FakeData fake = find(args[1]);
+                if (fake == null) { msg(sender, "messages.not-found", "&cNot found."); return true; }
+                raw(sender, "&bStats for " + fake.name());
+                raw(sender, "&7Balance: &a" + String.format(Locale.US, "%.2f", stats.getDouble(key(fake) + ".balance")));
+                raw(sender, "&7Advancements: &f" + stats.getInt(key(fake) + ".advancements"));
+                raw(sender, "&7Simulated playtime: &f" + stats.getLong(key(fake) + ".playtime") + " minutes");
+            }
+            case "balance" -> {
                 if (args.length < 2) { raw(sender, "&cUsage: /shadowxfp balance <name>"); return true; }
                 FakeData fake = find(args[1]);
                 if (fake == null) { msg(sender, "messages.not-found", "&cNot found."); return true; }
@@ -528,12 +537,27 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
                 } catch (NumberFormatException ex) { raw(sender, "&cEnter a valid non-negative number."); }
             }
             case "top" -> {
+                String metric = args.length >= 2 ? args[1].toLowerCase(Locale.ROOT) : "balance";
+                if (!Set.of("balance", "advancements", "playtime").contains(metric)) {
+                    raw(sender, "&cChoose balance, advancements or playtime.");
+                    return true;
+                }
                 List<FakeData> sorted = new ArrayList<>(fakePlayers.values());
-                sorted.sort(Comparator.comparingDouble((FakeData f) -> stats.getDouble(key(f) + ".balance")).reversed());
-                raw(sender, "&b&lShadowXFP Economy Leaderboard");
+                sorted.sort(Comparator.comparingDouble((FakeData fake) -> switch (metric) {
+                    case "advancements" -> stats.getInt(key(fake) + ".advancements");
+                    case "playtime" -> stats.getLong(key(fake) + ".playtime");
+                    default -> stats.getDouble(key(fake) + ".balance");
+                }).reversed());
+                raw(sender, "&b&lShadowXFP " + metric + " leaderboard");
                 int rank = 1;
                 for (FakeData fake : sorted.stream().limit(10).toList()) {
-                    raw(sender, "&7#" + rank++ + " &b" + fake.name() + " &8» &a" + String.format(Locale.US, "%.2f", stats.getDouble(key(fake) + ".balance")));
+                    double value = switch (metric) {
+                        case "advancements" -> stats.getInt(key(fake) + ".advancements");
+                        case "playtime" -> stats.getLong(key(fake) + ".playtime");
+                        default -> stats.getDouble(key(fake) + ".balance");
+                    };
+                    String suffix = metric.equals("balance") ? "" : metric.equals("playtime") ? " min" : "";
+                    raw(sender, "&7#" + rank++ + " &b" + fake.name() + " &8» &a" + String.format(Locale.US, "%.2f", value) + suffix);
                 }
             }
             case "advancement" -> {
