@@ -165,7 +165,7 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
             UserProfile profile = new UserProfile(fake.uuid(), fake.name());
             String skinValue = getConfig().getString("skins." + fake.name() + ".value", "");
             String skinSignature = getConfig().getString("skins." + fake.name() + ".signature", "");
-            if (getConfig().getBoolean("settings.skins.enabled", true) && !skinValue.isBlank()) {
+            if (getConfig().getBoolean("skins.enabled", true) && !skinValue.isBlank()) {
                 try {
                     Class<?> propertyClass = Class.forName("com.github.retrooper.packetevents.protocol.player.TextureProperty");
                     Object property = propertyClass.getConstructor(String.class, String.class, String.class)
@@ -414,7 +414,7 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
         stats.set(key(fake), null);
         savePlayers();
         announceLeave(fake);
-        msg(sender, "messages.removed", "&aRemoved virtual player &f%player%&a.".replace("%player%", fake.name()));
+        raw(sender, getConfig().getString("messages.removed", "&aRemoved virtual player &f%player%&a.").replace("%player%", fake.name()));
     }
 
     private void createFake(CommandSender sender, String name) {
@@ -433,7 +433,7 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
             refreshTabHeader(viewer);
         }
         announceJoin(fake);
-        msg(sender, "messages.created", "&aCreated virtual player &f%player%&a.".replace("%player%", fake.name()));
+        raw(sender, getConfig().getString("messages.created", "&aCreated virtual player &f%player%&a.").replace("%player%", fake.name()));
     }
 
     @Override
