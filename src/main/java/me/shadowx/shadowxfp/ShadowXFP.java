@@ -1,204 +1,551 @@
 package me.shadowx.shadowxfp;
 
+import com.destroystokyo.paper.event.server.PaperServerListPingEvent;
+import com.github.retrooper.packetevents.PacketEvents;
+import com.github.retrooper.packetevents.protocol.player.GameMode;
+import com.github.retrooper.packetevents.protocol.player.UserProfile;
+import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerPlayerInfoRemove;
+import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerPlayerInfoUpdate;
+import net.kyori.adventure.text.Component;
 import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
+import org.bukkit.Material;
+import org.bukkit.OfflinePlayer;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
-import org.bukkit.configuration.ConfigurationSection;
+import org.bukkit.configuration.file.YamlConfiguration;
+import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
+import org.bukkit.event.EventPriority;
 import org.bukkit.event.Listener;
-import org.bukkit.event.server.ServerListPingEvent;
+import org.bukkit.event.inventory.InventoryClickEvent;
+import org.bukkit.event.player.PlayerCommandPreprocessEvent;
 import org.bukkit.event.player.PlayerJoinEvent;
+import org.bukkit.event.server.TabCompleteEvent;
+import org.bukkit.inventory.Inventory;
+import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.plugin.java.JavaPlugin;
 import org.bukkit.scheduler.BukkitTask;
 
+import java.io.File;
+import java.io.IOException;
+import java.lang.reflect.Method;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.Comparator;
+import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Random;
 import java.util.Set;
-import java.util.TreeSet;
+import java.util.TreeMap;
+import java.util.UUID;
+import java.util.concurrent.ThreadLocalRandom;
+import java.util.stream.Collectors;
 
 public final class ShadowXFP extends JavaPlugin implements Listener {
-    private final Set<String> fakePlayers = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+    private final Map<String, FakeData> fakePlayers = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+    private final Map<UUID, Map<Integer, String>> openGuis = new HashMap<>();
     private final Random random = new Random();
+    private File statsFile;
+    private YamlConfiguration stats;
     private BukkitTask activityTask;
+    private BukkitTask economyTask;
+    private boolean packetEventsReady;
+
+    private record FakeData(String name, UUID uuid) {}
 
     @Override
     public void onEnable() {
         saveDefaultConfig();
-        loadFakePlayers();
+        loadStats();
+        loadPlayers();
+        packetEventsReady = Bukkit.getPluginManager().isPluginEnabled("packetevents");
         Bukkit.getPluginManager().registerEvents(this, this);
-        startActivityTask();
-        refreshTab();
-        getLogger().info("ShadowXFP enabled with " + fakePlayers.size() + " virtual player(s).");
+        refreshAllViewers();
+        startTasks();
+        getLogger().info("ShadowXFP enabled: " + fakePlayers.size() + " virtual profiles.");
+        if (!packetEventsReady) {
+            getLogger().warning("PacketEvents is not installed. Virtual TAB rows are disabled; install PacketEvents 2.14.0+ for TAB profiles.");
+        }
     }
 
     @Override
     public void onDisable() {
-        if (activityTask != null) activityTask.cancel();
-        saveFakePlayers();
-        for (org.bukkit.entity.Player player : Bukkit.getOnlinePlayers()) {
-            player.setPlayerListHeaderFooter("", "");
+        cancelTasks();
+        for (Player viewer : Bukkit.getOnlinePlayers()) {
+            for (FakeData fake : fakePlayers.values()) sendTabRemove(viewer, fake);
+            viewer.setPlayerListHeaderFooter("", "");
         }
+        saveStats();
     }
 
-    private void loadFakePlayers() {
+    private void loadStats() {
+        if (!getDataFolder().exists()) getDataFolder().mkdirs();
+        statsFile = new File(getDataFolder(), "stats.yml");
+        stats = YamlConfiguration.loadConfiguration(statsFile);
+    }
+
+    private void saveStats() {
+        if (stats == null || statsFile == null) return;
+        try { stats.save(statsFile); }
+        catch (IOException ex) { getLogger().severe("Could not save stats.yml: " + ex.getMessage()); }
+    }
+
+    private void loadPlayers() {
         fakePlayers.clear();
-        if (!getConfig().getBoolean("settings.persist-players", true)) return;
-        List<String> names = getConfig().getStringList("players");
-        for (String name : names) if (validName(name)) fakePlayers.add(name);
+        for (String name : getConfig().getStringList("players")) {
+            if (validName(name)) fakePlayers.put(name, new FakeData(name, uuidFor(name)));
+        }
+        for (FakeData fake : fakePlayers.values()) {
+            String key = "players." + fake.name().toLowerCase(Locale.ROOT);
+            if (!stats.contains(key + ".balance")) stats.set(key + ".balance", getConfig().getDouble("settings.economy.starting-balance", 100.0));
+            if (!stats.contains(key + ".advancements")) stats.set(key + ".advancements", 0);
+            if (!stats.contains(key + ".kills")) stats.set(key + ".kills", 0);
+            if (!stats.contains(key + ".playtime")) stats.set(key + ".playtime", 0L);
+        }
+        saveStats();
     }
 
-    private void saveFakePlayers() {
-        if (!getConfig().getBoolean("settings.persist-players", true)) return;
-        getConfig().set("players", new ArrayList<>(fakePlayers));
+    private void savePlayers() {
+        getConfig().set("players", new ArrayList<>(fakePlayers.keySet()));
         saveConfig();
+        saveStats();
     }
 
     private boolean validName(String name) {
         return name != null && name.matches("[A-Za-z0-9_]{3,16}");
     }
 
-    private String color(String text) {
-        return ChatColor.translateAlternateColorCodes('&', text == null ? "" : text);
+    private UUID uuidFor(String name) {
+        return UUID.nameUUIDFromBytes(("ShadowXFP:" + name.toLowerCase(Locale.ROOT)).getBytes(StandardCharsets.UTF_8));
     }
 
-    private String prefix() {
-        return color(getConfig().getString("messages.prefix", "&8[&bShadowXFP&8] &r"));
+    private String key(FakeData fake) { return "players." + fake.name().toLowerCase(Locale.ROOT); }
+    private String color(String text) { return ChatColor.translateAlternateColorCodes('&', text == null ? "" : text); }
+    private String prefix() { return color(getConfig().getString("settings.prefix", "&8[&bShadowXFP&8] &r")); }
+    private void msg(CommandSender sender, String path, String fallback) {
+        sender.sendMessage(prefix() + color(getConfig().getString(path, fallback)));
+    }
+    private void raw(CommandSender sender, String text) { sender.sendMessage(prefix() + color(text)); }
+    private void broadcast(String text) { Bukkit.broadcastMessage(color(text)); }
+
+    private FakeData find(String name) {
+        if (name == null) return null;
+        return fakePlayers.get(name);
     }
 
-    private void send(CommandSender sender, String message) {
-        sender.sendMessage(prefix() + color(message));
+    private void refreshAllViewers() {
+        for (Player viewer : Bukkit.getOnlinePlayers()) {
+            refreshTabHeader(viewer);
+            if (packetEventsReady && getConfig().getBoolean("settings.tab.enabled", true)) {
+                for (FakeData fake : fakePlayers.values()) sendTabAdd(viewer, fake);
+            }
+        }
     }
 
-    private void broadcast(String message) {
-        Bukkit.broadcastMessage(color(message));
+    private void refreshTabHeader(Player viewer) {
+        if (!getConfig().getBoolean("settings.tab.enabled", true)) return;
+        String header = color(getConfig().getString("settings.tab.header", ""));
+        String footer = color(getConfig().getString("settings.tab.footer", ""));
+        footer = footer.replace("%online%", String.valueOf(Bukkit.getOnlinePlayers().size()))
+                .replace("%max%", String.valueOf(Bukkit.getMaxPlayers()))
+                .replace("%fake%", String.valueOf(fakePlayers.size()));
+        viewer.setPlayerListHeaderFooter(header, footer);
     }
 
-    private void refreshTab() {
-        if (!getConfig().getBoolean("settings.tab-header-enabled", true)) return;
-        for (org.bukkit.entity.Player player : Bukkit.getOnlinePlayers()) {
-            String header = color(getConfig().getString("settings.tab-header", ""));
-            String footer = color(getConfig().getString("settings.tab-footer", ""));
-            footer = footer.replace("%online%", String.valueOf(Bukkit.getOnlinePlayers().size()))
-                    .replace("%max%", String.valueOf(Bukkit.getMaxPlayers()))
-                    .replace("%fake%", String.valueOf(fakePlayers.size()));
-            player.setPlayerListHeaderFooter(header, footer);
+    private void sendTabAdd(Player viewer, FakeData fake) {
+        if (!packetEventsReady || !viewer.isOnline()) return;
+        try {
+            UserProfile profile = new UserProfile(fake.uuid(), fake.name());
+            String skinValue = getConfig().getString("skins." + fake.name() + ".value", "");
+            String skinSignature = getConfig().getString("skins." + fake.name() + ".signature", "");
+            if (getConfig().getBoolean("settings.skins.enabled", true) && !skinValue.isBlank()) {
+                try {
+                    Class<?> propertyClass = Class.forName("com.github.retrooper.packetevents.protocol.player.TextureProperty");
+                    Object property = propertyClass.getConstructor(String.class, String.class, String.class)
+                            .newInstance("textures", skinValue, skinSignature);
+                    @SuppressWarnings("unchecked")
+                    List<Object> properties = (List<Object>) (List<?>) profile.getTextureProperties();
+                    properties.add(property);
+                } catch (ReflectiveOperationException ex) {
+                    getLogger().warning("Could not apply configured skin for " + fake.name() + ": " + ex.getMessage());
+                }
+            }
+            WrapperPlayServerPlayerInfoUpdate.PlayerInfo info =
+                    new WrapperPlayServerPlayerInfoUpdate.PlayerInfo(profile, true,
+                            getConfig().getInt("settings.tab.display-ping", 42),
+                            GameMode.SURVIVAL, Component.text(color(getConfig().getString("settings.tab.display-name", "&b%player%")
+                                    .replace("%player%", fake.name()))), null);
+            WrapperPlayServerPlayerInfoUpdate packet = new WrapperPlayServerPlayerInfoUpdate(
+                    EnumSet.of(
+                            WrapperPlayServerPlayerInfoUpdate.Action.ADD_PLAYER,
+                            WrapperPlayServerPlayerInfoUpdate.Action.UPDATE_LISTED,
+                            WrapperPlayServerPlayerInfoUpdate.Action.UPDATE_LATENCY,
+                            WrapperPlayServerPlayerInfoUpdate.Action.UPDATE_DISPLAY_NAME
+                    ), info);
+            PacketEvents.getAPI().getPlayerManager().sendPacket(viewer, packet);
+        } catch (Throwable ex) {
+            getLogger().warning("TAB profile send failed for " + fake.name() + ": " + ex.getMessage());
+        }
+    }
+
+    private void sendTabRemove(Player viewer, FakeData fake) {
+        if (!packetEventsReady || !viewer.isOnline()) return;
+        try {
+            PacketEvents.getAPI().getPlayerManager().sendPacket(viewer,
+                    new WrapperPlayServerPlayerInfoRemove(fake.uuid()));
+        } catch (Throwable ex) {
+            getLogger().fine("TAB profile remove failed: " + ex.getMessage());
+        }
+    }
+
+    private void applyDefaultRank(FakeData fake) {
+        if (!getConfig().getBoolean("settings.assign-luckperms-group", true)
+                || !Bukkit.getPluginManager().isPluginEnabled("LuckPerms")) return;
+        String group = getConfig().getString("settings.default-group", "member");
+        if (group == null || !group.matches("[A-Za-z0-9_-]+")) return;
+        Bukkit.dispatchCommand(Bukkit.getConsoleSender(),
+                "lp user " + fake.uuid() + " parent add " + group);
+    }
+
+    private void discordNotice(String message) {
+        if (!getConfig().getBoolean("settings.simulated-join-leave.discord-notifications", true)
+                || !Bukkit.getPluginManager().isPluginEnabled("DiscordSRV")) return;
+        String channelId = getConfig().getString("settings.simulated-join-leave.discord-channel-id", "").trim();
+        if (channelId.isEmpty()) return;
+        try {
+            Object discordSrv = Bukkit.getPluginManager().getPlugin("DiscordSRV");
+            Method getJda = discordSrv.getClass().getMethod("getJda");
+            Object jda = getJda.invoke(discordSrv);
+            Object channel = jda.getClass().getMethod("getTextChannelById", String.class).invoke(jda, channelId);
+            if (channel == null) return;
+            Object action = channel.getClass().getMethod("sendMessage", CharSequence.class).invoke(channel, ChatColor.stripColor(color(message)));
+            action.getClass().getMethod("queue").invoke(action);
+        } catch (ReflectiveOperationException ex) {
+            getLogger().warning("DiscordSRV notification failed: " + ex.getMessage());
+        }
+    }
+
+    private void announceJoin(FakeData fake) {
+        if (getConfig().getBoolean("settings.simulated-join-leave.broadcast", true)) {
+            String message = getConfig().getString("settings.simulated-join-leave.join", "&a%player% joined.")
+                    .replace("%player%", fake.name());
+            broadcast(message);
+            discordNotice(message);
+        }
+    }
+
+    private void announceLeave(FakeData fake) {
+        if (getConfig().getBoolean("settings.simulated-join-leave.broadcast", true)) {
+            String message = getConfig().getString("settings.simulated-join-leave.leave", "&c%player% left.")
+                    .replace("%player%", fake.name());
+            broadcast(message);
+            discordNotice(message);
+        }
+    }
+
+    private void startTasks() {
+        cancelTasks();
+        if (getConfig().getBoolean("settings.activity.enabled", true)) {
+            long interval = Math.max(20L, getConfig().getLong("settings.activity.interval-seconds", 180L)) * 20L;
+            activityTask = Bukkit.getScheduler().runTaskTimer(this, this::runRandomActivity, interval, interval);
+        }
+        if (getConfig().getBoolean("settings.activity.random-economy", true)) {
+            long interval = Math.max(30L, getConfig().getLong("settings.activity.economy-interval-seconds", 900L)) * 20L;
+            economyTask = Bukkit.getScheduler().runTaskTimer(this, this::runEconomyActivity, interval, interval);
+        }
+    }
+
+    private void cancelTasks() {
+        if (activityTask != null) activityTask.cancel();
+        if (economyTask != null) economyTask.cancel();
+        activityTask = null;
+        economyTask = null;
+    }
+
+    private void runRandomActivity() {
+        if (fakePlayers.isEmpty()) return;
+        List<FakeData> list = new ArrayList<>(fakePlayers.values());
+        FakeData fake = list.get(random.nextInt(list.size()));
+        if (getConfig().getBoolean("settings.activity.random-chat", true)
+                && random.nextInt(100) < clamp(getConfig().getInt("settings.activity.chat-chance-percent", 35))) {
+            List<String> messages = getConfig().getStringList("settings.activity.messages");
+            if (!messages.isEmpty()) broadcast(messages.get(random.nextInt(messages.size())).replace("%player%", fake.name()));
+        }
+        if (getConfig().getBoolean("settings.activity.random-advancements", true)
+                && random.nextInt(100) < clamp(getConfig().getInt("settings.activity.advancement-chance-percent", 12))) {
+            List<String> advancements = getConfig().getStringList("settings.activity.advancements");
+            if (!advancements.isEmpty()) {
+                String id = advancements.get(random.nextInt(advancements.size()));
+                stats.set(key(fake) + ".advancements", stats.getInt(key(fake) + ".advancements") + 1);
+                saveStats();
+                broadcast("&8[&dAdvancement&8] &b" + fake.name() + " &7has made the advancement &f[" + id + "]");
+            }
+        }
+    }
+
+    private void runEconomyActivity() {
+        if (fakePlayers.isEmpty()) return;
+        List<FakeData> list = new ArrayList<>(fakePlayers.values());
+        FakeData fake = list.get(random.nextInt(list.size()));
+        double min = Math.max(0.0, getConfig().getDouble("settings.activity.economy-min", 1.0));
+        double max = Math.max(min, getConfig().getDouble("settings.activity.economy-max", 25.0));
+        double amount = min + ThreadLocalRandom.current().nextDouble(Math.max(0.0001, max - min));
+        String path = key(fake) + ".balance";
+        stats.set(path, stats.getDouble(path) + amount);
+        saveStats();
+    }
+
+    private int clamp(int value) { return Math.max(0, Math.min(100, value)); }
+
+    @EventHandler
+    public void onJoin(PlayerJoinEvent event) {
+        Bukkit.getScheduler().runTask(this, () -> {
+            Player player = event.getPlayer();
+            refreshTabHeader(player);
+            if (packetEventsReady && getConfig().getBoolean("settings.tab.enabled", true)) {
+                for (FakeData fake : fakePlayers.values()) sendTabAdd(player, fake);
+            }
+        });
+    }
+
+    @EventHandler(priority = EventPriority.MONITOR)
+    public void onPing(PaperServerListPingEvent event) {
+        if (!getConfig().getBoolean("settings.server-list.enabled", true)) return;
+        if (getConfig().getBoolean("settings.server-list.include-count", true) && event.getNumPlayers() >= 0) {
+            event.setNumPlayers(event.getNumPlayers() + fakePlayers.size());
+        }
+        if (getConfig().getBoolean("settings.server-list.include-sample", true)) {
+            for (FakeData fake : fakePlayers.values()) {
+                event.getListedPlayers().add(new PaperServerListPingEvent.ListedPlayerInfo(fake.name(), fake.uuid()));
+            }
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = true)
+    public void onFakeTpa(PlayerCommandPreprocessEvent event) {
+        if (!getConfig().getBoolean("settings.tpa.enabled", true)) return;
+        String[] parts = event.getMessage().substring(1).split("\\s+");
+        if (parts.length < 2) return;
+        List<String> commands = getConfig().getStringList("settings.tpa.commands");
+        if (commands.stream().noneMatch(cmd -> cmd.equalsIgnoreCase(parts[0]))) return;
+        FakeData target = find(parts[1]);
+        if (target == null) return;
+        event.setCancelled(true);
+        if (getConfig().getBoolean("settings.tpa.notify-sender", true)) {
+            String response = getConfig().getString("settings.tpa.response",
+                    "&aTeleport request successfully sent to &f%player%&a.").replace("%player%", target.name());
+            event.getPlayer().sendMessage(color(response));
+        }
+    }
+
+    @EventHandler(priority = EventPriority.HIGH)
+    public void onTabComplete(TabCompleteEvent event) {
+        if (!(event.getSender() instanceof Player)) return;
+        String buffer = event.getBuffer().toLowerCase(Locale.ROOT);
+        List<String> commands = getConfig().getStringList("settings.tpa.commands");
+        for (String command : commands) {
+            if (buffer.startsWith("/" + command.toLowerCase(Locale.ROOT) + " ")) {
+                String token = buffer.substring(buffer.lastIndexOf(' ') + 1);
+                for (FakeData fake : fakePlayers.values()) {
+                    if (fake.name().toLowerCase(Locale.ROOT).startsWith(token)) event.getCompletions().add(fake.name());
+                }
+            }
         }
     }
 
     @EventHandler
-    public void onPlayerJoin(PlayerJoinEvent event) {
-        Bukkit.getScheduler().runTask(this, this::refreshTab);
+    public void onGuiClick(InventoryClickEvent event) {
+        if (!(event.getWhoClicked() instanceof Player player)) return;
+        String title = color(getConfig().getString("settings.gui.title", "&8ShadowXFP &7» &bVirtual Players"));
+        if (!event.getView().getTitle().equals(title)) return;
+        event.setCancelled(true);
+        Map<Integer, String> slots = openGuis.get(player.getUniqueId());
+        if (slots == null) return;
+        String name = slots.get(event.getRawSlot());
+        if (name != null) {
+            removeFake(player, name);
+            openGui(player);
+        }
     }
 
-    @EventHandler
-    public void onServerPing(ServerListPingEvent event) {
-        if (!getConfig().getBoolean("settings.include-fakes-in-server-list-count", true)) return;
-        event.setNumPlayers(event.getNumPlayers() + fakePlayers.size());
+    private void openGui(Player player) {
+        int rows = Math.max(1, Math.min(6, getConfig().getInt("settings.gui.rows", 6)));
+        Inventory inventory = Bukkit.createInventory(null, rows * 9,
+                color(getConfig().getString("settings.gui.title", "&8ShadowXFP &7» &bVirtual Players")));
+        Map<Integer, String> slots = new HashMap<>();
+        int slot = 0;
+        for (FakeData fake : fakePlayers.values()) {
+            if (slot >= inventory.getSize() - 9) break;
+            ItemStack item = new ItemStack(Material.PLAYER_HEAD);
+            ItemMeta meta = item.getItemMeta();
+            meta.setDisplayName(color("&b" + fake.name()));
+            meta.setLore(List.of(color("&7UUID: &f" + fake.uuid()), color("&cClick to remove this virtual profile")));
+            item.setItemMeta(meta);
+            inventory.setItem(slot, item);
+            slots.put(slot, fake.name());
+            slot++;
+        }
+        ItemStack info = new ItemStack(Material.BOOK);
+        ItemMeta infoMeta = info.getItemMeta();
+        infoMeta.setDisplayName(color("&bShadowXFP"));
+        infoMeta.setLore(List.of(color("&7Virtual profiles: &f" + fakePlayers.size()),
+                color("&7Use &f/shadowxfp create <name> &7to add one.")));
+        info.setItemMeta(infoMeta);
+        inventory.setItem(inventory.getSize() - 5, info);
+        openGuis.put(player.getUniqueId(), slots);
+        player.openInventory(inventory);
     }
 
-    private void startActivityTask() {
-        if (activityTask != null) activityTask.cancel();
-        if (!getConfig().getBoolean("settings.activity.enabled", true)) return;
-        long seconds = Math.max(15, getConfig().getLong("settings.activity.interval-seconds", 180));
-        activityTask = Bukkit.getScheduler().runTaskTimer(this, () -> {
-            if (fakePlayers.isEmpty()) return;
-            if (!getConfig().getBoolean("settings.activity.random-chat", true)) return;
-            int chance = Math.max(0, Math.min(100, getConfig().getInt("settings.activity.random-chat-chance-percent", 35)));
-            if (random.nextInt(100) >= chance) return;
-            List<String> messages = getConfig().getStringList("settings.activity.messages");
-            if (messages.isEmpty()) return;
-            List<String> names = new ArrayList<>(fakePlayers);
-            String name = names.get(random.nextInt(names.size()));
-            String message = messages.get(random.nextInt(messages.size())).replace("%player%", name);
-            broadcast(message);
-        }, seconds * 20L, seconds * 20L);
+    private void removeFake(CommandSender sender, String name) {
+        FakeData fake = find(name);
+        if (fake == null) { msg(sender, "messages.not-found", "&cVirtual player not found."); return; }
+        fakePlayers.remove(fake.name());
+        for (Player viewer : Bukkit.getOnlinePlayers()) {
+            sendTabRemove(viewer, fake);
+            refreshTabHeader(viewer);
+        }
+        stats.set(key(fake), null);
+        savePlayers();
+        announceLeave(fake);
+        msg(sender, "messages.removed", "&aRemoved virtual player &f%player%&a.".replace("%player%", fake.name()));
+    }
+
+    private void createFake(CommandSender sender, String name) {
+        if (!validName(name)) { msg(sender, "messages.invalid-name", "&cInvalid name."); return; }
+        if (find(name) != null) { msg(sender, "messages.already-exists", "&eAlready exists."); return; }
+        FakeData fake = new FakeData(name, uuidFor(name));
+        fakePlayers.put(name, fake);
+        stats.set(key(fake) + ".balance", getConfig().getDouble("settings.economy.starting-balance", 100.0));
+        stats.set(key(fake) + ".advancements", 0);
+        stats.set(key(fake) + ".kills", 0);
+        stats.set(key(fake) + ".playtime", 0L);
+        savePlayers();
+        applyDefaultRank(fake);
+        for (Player viewer : Bukkit.getOnlinePlayers()) {
+            if (getConfig().getBoolean("settings.tab.enabled", true)) sendTabAdd(viewer, fake);
+            refreshTabHeader(viewer);
+        }
+        announceJoin(fake);
+        msg(sender, "messages.created", "&aCreated virtual player &f%player%&a.".replace("%player%", fake.name()));
     }
 
     @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
-        if (!sender.hasPermission("shadowxfp.admin") && !(args.length > 0 && args[0].equalsIgnoreCase("list"))) {
-            send(sender, "&cYou don't have permission.");
+        if (args.length == 0 || args[0].equalsIgnoreCase("help")) {
+            raw(sender, "&bCommands: &fcreate <name>, remove <name>, join <name>, leave <name>, list, chat <name> <message>, gui, balance <name>, deposit <name> <amount>, setbalance <name> <amount>, top, advancement <name> <id>, skin <name> <texture-value> [signature], reload, info");
             return true;
         }
-        if (args.length == 0 || args[0].equalsIgnoreCase("help")) {
-            send(sender, "&bCommands: &fcreate <name>, remove <name>, list, chat <name> <message>, join <name>, leave <name>, reload, info");
+        if (!sender.hasPermission("shadowxfp.admin") && !args[0].equalsIgnoreCase("list")
+                && !args[0].equalsIgnoreCase("top") && !args[0].equalsIgnoreCase("balance")) {
+            msg(sender, "messages.no-permission", "&cYou don't have permission.");
             return true;
         }
         switch (args[0].toLowerCase(Locale.ROOT)) {
-            case "create" -> {
-                if (args.length < 2 || !validName(args[1])) { send(sender, "&cUsage: /shadowxfp create <3-16 char name>"); return true; }
-                if (!fakePlayers.add(args[1])) { send(sender, "&eThat virtual player already exists."); return true; }
-                saveFakePlayers(); refreshTab();
-                if (getConfig().getBoolean("settings.join-leave.broadcast", true))
-                    broadcast(getConfig().getString("settings.join-leave.join-message", "&a%player% joined.").replace("%player%", args[1]));
-                send(sender, "&aCreated virtual player &f" + args[1] + "&a.");
+            case "create", "join" -> {
+                if (args.length < 2) { msg(sender, "messages.usage", "&7Use /shadowxfp create <name>"); return true; }
+                createFake(sender, args[1]);
             }
-            case "remove" -> {
-                if (args.length < 2) { send(sender, "&cUsage: /shadowxfp remove <name>"); return true; }
-                String found = findName(args[1]);
-                if (found == null) { send(sender, "&cVirtual player not found."); return true; }
-                fakePlayers.remove(found); saveFakePlayers(); refreshTab();
-                if (getConfig().getBoolean("settings.join-leave.broadcast", true))
-                    broadcast(getConfig().getString("settings.join-leave.leave-message", "&c%player% left.").replace("%player%", found));
-                send(sender, "&aRemoved virtual player &f" + found + "&a.");
+            case "remove", "leave" -> {
+                if (args.length < 2) { msg(sender, "messages.usage", "&7Use /shadowxfp remove <name>"); return true; }
+                removeFake(sender, args[1]);
             }
-            case "join" -> {
-                if (args.length < 2 || !validName(args[1])) { send(sender, "&cUsage: /shadowxfp join <name>"); return true; }
-                if (!fakePlayers.add(args[1])) { send(sender, "&eAlready active."); return true; }
-                saveFakePlayers(); refreshTab();
-                broadcast(getConfig().getString("settings.join-leave.join-message", "&a%player% joined.").replace("%player%", args[1]));
-                send(sender, "&aVirtual join simulated.");
+            case "list" -> {
+                if (fakePlayers.isEmpty()) { msg(sender, "messages.empty", "&7No virtual players."); return true; }
+                raw(sender, "&bVirtual players (&f" + fakePlayers.size() + "&b): &f" + String.join(", ", fakePlayers.keySet()));
             }
-            case "leave" -> {
-                if (args.length < 2) { send(sender, "&cUsage: /shadowxfp leave <name>"); return true; }
-                String found = findName(args[1]);
-                if (found == null) { send(sender, "&cVirtual player not found."); return true; }
-                fakePlayers.remove(found); saveFakePlayers(); refreshTab();
-                broadcast(getConfig().getString("settings.join-leave.leave-message", "&c%player% left.").replace("%player%", found));
-                send(sender, "&aVirtual leave simulated.");
-            }
-            case "list" -> send(sender, "&bVirtual players (&f" + fakePlayers.size() + "&b): &f" + (fakePlayers.isEmpty() ? "none" : String.join(", ", fakePlayers)));
             case "chat" -> {
-                if (args.length < 3) { send(sender, "&cUsage: /shadowxfp chat <name> <message>"); return true; }
-                String found = findName(args[1]);
-                if (found == null) { send(sender, "&cVirtual player not found."); return true; }
-                String message = String.join(" ", java.util.Arrays.copyOfRange(args, 2, args.length));
-                broadcast("&7[&b" + found + "&7] &f" + message);
+                if (args.length < 3) { raw(sender, "&cUsage: /shadowxfp chat <name> <message>"); return true; }
+                FakeData fake = find(args[1]);
+                if (fake == null) { msg(sender, "messages.not-found", "&cNot found."); return true; }
+                broadcast("&7[&b" + fake.name() + "&7] &f" + String.join(" ", Arrays.copyOfRange(args, 2, args.length)));
+            }
+            case "gui" -> {
+                if (sender instanceof Player player) openGui(player);
+                else raw(sender, "&cOnly players can open the GUI.");
+            }
+            case "balance" -> {
+                if (args.length < 2) { raw(sender, "&cUsage: /shadowxfp balance <name>"); return true; }
+                FakeData fake = find(args[1]);
+                if (fake == null) { msg(sender, "messages.not-found", "&cNot found."); return true; }
+                raw(sender, "&b" + fake.name() + " balance: &a" + String.format(Locale.US, "%.2f", stats.getDouble(key(fake) + ".balance")));
+            }
+            case "deposit", "setbalance" -> {
+                if (args.length < 3) { raw(sender, "&cUsage: /shadowxfp " + args[0] + " <name> <amount>"); return true; }
+                FakeData fake = find(args[1]);
+                if (fake == null) { msg(sender, "messages.not-found", "&cNot found."); return true; }
+                try {
+                    double amount = Double.parseDouble(args[2]);
+                    if (!Double.isFinite(amount) || amount < 0) throw new NumberFormatException();
+                    String path = key(fake) + ".balance";
+                    stats.set(path, args[0].equalsIgnoreCase("deposit") ? stats.getDouble(path) + amount : amount);
+                    saveStats();
+                    raw(sender, "&aUpdated &f" + fake.name() + "&a balance: &f" + String.format(Locale.US, "%.2f", stats.getDouble(path)));
+                } catch (NumberFormatException ex) { raw(sender, "&cEnter a valid non-negative number."); }
+            }
+            case "top" -> {
+                List<FakeData> sorted = new ArrayList<>(fakePlayers.values());
+                sorted.sort(Comparator.comparingDouble((FakeData f) -> stats.getDouble(key(f) + ".balance")).reversed());
+                raw(sender, "&b&lShadowXFP Economy Leaderboard");
+                int rank = 1;
+                for (FakeData fake : sorted.stream().limit(10).toList()) {
+                    raw(sender, "&7#" + rank++ + " &b" + fake.name() + " &8» &a" + String.format(Locale.US, "%.2f", stats.getDouble(key(fake) + ".balance")));
+                }
+            }
+            case "advancement" -> {
+                if (args.length < 3) { raw(sender, "&cUsage: /shadowxfp advancement <name> <advancement-id>"); return true; }
+                FakeData fake = find(args[1]);
+                if (fake == null) { msg(sender, "messages.not-found", "&cNot found."); return true; }
+                stats.set(key(fake) + ".advancements", stats.getInt(key(fake) + ".advancements") + 1);
+                saveStats();
+                broadcast("&8[&dAdvancement&8] &b" + fake.name() + " &7has made the advancement &f[" + args[2] + "]");
+            }
+            case "skin" -> {
+                if (args.length < 3) { raw(sender, "&cUsage: /shadowxfp skin <name> <texture-value> [signature]"); return true; }
+                FakeData fake = find(args[1]);
+                if (fake == null) { msg(sender, "messages.not-found", "&cNot found."); return true; }
+                getConfig().set("skins." + fake.name() + ".value", args[2]);
+                getConfig().set("skins." + fake.name() + ".signature", args.length >= 4 ? args[3] : "");
+                saveConfig();
+                for (Player viewer : Bukkit.getOnlinePlayers()) {
+                    sendTabRemove(viewer, fake);
+                    sendTabAdd(viewer, fake);
+                }
+                raw(sender, "&aSkin texture saved for &f" + fake.name() + "&a. Reconnect clients if it does not refresh.");
             }
             case "reload" -> {
-                reloadConfig(); loadFakePlayers(); startActivityTask(); refreshTab();
-                send(sender, "&aConfiguration reloaded.");
+                reloadConfig();
+                loadPlayers();
+                startTasks();
+                refreshAllViewers();
+                raw(sender, "&aConfiguration and virtual player data reloaded.");
             }
             case "info" -> {
-                send(sender, "&bShadowXFP &7v" + getDescription().getVersion());
-                send(sender, "&7Virtual players: &f" + fakePlayers.size());
-                send(sender, "&7These are simulated records, not real Player entities or network connections.");
+                raw(sender, "&bShadowXFP &7v" + getDescription().getVersion());
+                raw(sender, "&7Virtual profiles: &f" + fakePlayers.size());
+                raw(sender, "&7PacketEvents TAB: " + (packetEventsReady ? "&aenabled" : "&cnot installed"));
+                raw(sender, "&7Virtual records are not Bukkit Player entities and cannot physically move or teleport.");
             }
-            default -> send(sender, "&cUnknown subcommand. Use /shadowxfp help");
+            default -> raw(sender, "&cUnknown subcommand. Use /shadowxfp help");
         }
         return true;
     }
 
-    private String findName(String input) {
-        for (String name : fakePlayers) if (name.equalsIgnoreCase(input)) return name;
-        return null;
-    }
-
     @Override
     public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
-        if (args.length == 1) return partial(List.of("help", "create", "remove", "join", "leave", "list", "chat", "reload", "info"), args[0]);
-        if (args.length == 2 && Set.of("remove", "leave", "chat").contains(args[0].toLowerCase(Locale.ROOT)))
-            return partial(new ArrayList<>(fakePlayers), args[1]);
+        if (args.length == 1) return partial(List.of("help", "create", "remove", "join", "leave", "list", "chat", "gui", "balance", "deposit", "setbalance", "top", "advancement", "skin", "reload", "info"), args[0]);
+        if (args.length == 2 && Set.of("remove", "leave", "chat", "balance", "deposit", "setbalance", "advancement", "skin").contains(args[0].toLowerCase(Locale.ROOT)))
+            return partial(new ArrayList<>(fakePlayers.keySet()), args[1]);
         return Collections.emptyList();
     }
 
     private List<String> partial(List<String> values, String token) {
-        List<String> out = new ArrayList<>();
-        for (String value : values) if (value.toLowerCase(Locale.ROOT).startsWith(token.toLowerCase(Locale.ROOT))) out.add(value);
-        return out;
+        return values.stream().filter(value -> value.toLowerCase(Locale.ROOT).startsWith(token.toLowerCase(Locale.ROOT))).collect(Collectors.toList());
     }
 }
