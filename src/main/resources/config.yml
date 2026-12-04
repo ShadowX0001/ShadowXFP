@@ -1,23 +1,62 @@
 settings:
-  # Virtual entries are not real Player objects and never join the server.
+  prefix: "&8[&bShadowXFP&8] &r"
   persist-players: true
-  include-fakes-in-server-list-count: true
-  tab-header-enabled: true
-  tab-header: "&8&m---------------- &b&lShadowX &8&m----------------"
-  tab-footer: "&7Online: &a%online%&7/&f%max% &8| &bVirtual: &f%fake%"
+  tab:
+    enabled: true
+    header: "&8&m---------------- &b&lShadowXFP &8&m----------------"
+    footer: "&7Players: &a%online%&7/&f%max% &8| &bVirtual: &f%fake%"
+    display-ping: 42
+    display-name: "&b%player%"
+  server-list:
+    enabled: true
+    include-count: true
+    include-sample: true
+  default-group: member
+  assign-luckperms-group: true
+  simulated-join-leave:
+    broadcast: true
+    join: "&8[&a+&8] &b%player% &7joined the server."
+    leave: "&8[&c-&8] &b%player% &7left the server."
+    discord-notifications: true
+    discord-channel-id: ""
+  tpa:
+    enabled: true
+    commands: [tpa, tpahere, call]
+    response: "&aTeleport request successfully sent to &f%player%&a."
+    notify-sender: true
   activity:
     enabled: true
     interval-seconds: 180
     random-chat: true
-    random-chat-chance-percent: 35
+    chat-chance-percent: 35
+    random-advancements: true
+    advancement-chance-percent: 12
+    random-economy: true
+    economy-interval-seconds: 900
+    economy-min: 1.0
+    economy-max: 25.0
     messages:
       - "&7[&b%player%&7] &fAnyone online?"
       - "&7[&b%player%&7] &fHello everyone!"
       - "&7[&b%player%&7] &fNice day on the server."
-  join-leave:
-    broadcast: true
-    join-message: "&8[&a+&8] &b%player% &7joined the server."
-    leave-message: "&8[&c-&8] &b%player% &7left the server."
-  defaults:
-    group: member
-    display-name: "&b%player%"
+    advancements:
+      - "story/mine_stone"
+      - "story/iron_tools"
+      - "adventure/voluntary_exile"
+  economy:
+    starting-balance: 100.0
+  skins:
+    enabled: true
+    # Per-player texture properties are stored in skins.<player>.value and skins.<player>.signature
+  gui:
+    title: "&8ShadowXFP &7» &bVirtual Players"
+    rows: 6
+messages:
+  no-permission: "&cYou don't have permission."
+  usage: "&7Use &b/shadowxfp help"
+  invalid-name: "&cName must be 3-16 letters, numbers or underscores."
+  already-exists: "&eThat virtual player already exists."
+  not-found: "&cVirtual player not found."
+  created: "&aCreated virtual player &f%player%&a."
+  removed: "&aRemoved virtual player &f%player%&a."
+  empty: "&7No virtual players have been created."
