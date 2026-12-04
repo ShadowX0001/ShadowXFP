@@ -1,0 +1,23 @@
+settings:
+  # Virtual entries are not real Player objects and never join the server.
+  persist-players: true
+  include-fakes-in-server-list-count: true
+  tab-header-enabled: true
+  tab-header: "&8&m---------------- &b&lShadowX &8&m----------------"
+  tab-footer: "&7Online: &a%online%&7/&f%max% &8| &bVirtual: &f%fake%"
+  activity:
+    enabled: true
+    interval-seconds: 180
+    random-chat: true
+    random-chat-chance-percent: 35
+    messages:
+      - "&7[&b%player%&7] &fAnyone online?"
+      - "&7[&b%player%&7] &fHello everyone!"
+      - "&7[&b%player%&7] &fNice day on the server."
+  join-leave:
+    broadcast: true
+    join-message: "&8[&a+&8] &b%player% &7joined the server."
+    leave-message: "&8[&c-&8] &b%player% &7left the server."
+  defaults:
+    group: member
+    display-name: "&b%player%"
