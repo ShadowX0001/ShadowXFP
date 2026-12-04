@@ -544,7 +544,30 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
                 }
                 raw(sender, "&aSkin texture saved for &f" + fake.name() + "&a. Reconnect clients if it does not refresh.");
             }
-            case "locator" -> {\n                if (args.length < 5) { raw(sender, "&cUsage: /shadowxfp locator <name> <x> <y> <z>"); return true; }\n                FakeData fake = find(args[1]);\n                if (fake == null) { msg(sender, "messages.not-found", "&cNot found."); return true; }\n                try {\n                    String path = "locator." + fake.name();\n                    getConfig().set(path + ".x", Integer.parseInt(args[2]));\n                    getConfig().set(path + ".y", Integer.parseInt(args[3]));\n                    getConfig().set(path + ".z", Integer.parseInt(args[4]));\n                    saveConfig();\n                    for (Player viewer : Bukkit.getOnlinePlayers()) sendWaypoint(viewer, fake, true);\n                    raw(sender, "&aVirtual locator marker updated for &f" + fake.name());\n                } catch (NumberFormatException ex) { raw(sender, "&cCoordinates must be whole numbers."); }\n            }\n            case "unlocator" -> {\n                if (args.length < 2) { raw(sender, "&cUsage: /shadowxfp unlocator <name>"); return true; }\n                FakeData fake = find(args[1]);\n                if (fake == null) { msg(sender, "messages.not-found", "&cNot found."); return true; }\n                for (Player viewer : Bukkit.getOnlinePlayers()) sendWaypoint(viewer, fake, false);\n                getConfig().set("locator." + fake.name(), null);\n                saveConfig();\n                raw(sender, "&aVirtual locator marker removed for &f" + fake.name());\n            }\n            case "reload" -> {
+            case "locator" -> {
+                if (args.length < 5) { raw(sender, "&cUsage: /shadowxfp locator <name> <x> <y> <z>"); return true; }
+                FakeData fake = find(args[1]);
+                if (fake == null) { msg(sender, "messages.not-found", "&cNot found."); return true; }
+                try {
+                    String path = "locator." + fake.name();
+                    getConfig().set(path + ".x", Integer.parseInt(args[2]));
+                    getConfig().set(path + ".y", Integer.parseInt(args[3]));
+                    getConfig().set(path + ".z", Integer.parseInt(args[4]));
+                    saveConfig();
+                    for (Player viewer : Bukkit.getOnlinePlayers()) sendWaypoint(viewer, fake, true);
+                    raw(sender, "&aVirtual locator marker updated for &f" + fake.name());
+                } catch (NumberFormatException ex) { raw(sender, "&cCoordinates must be whole numbers."); }
+            }
+            case "unlocator" -> {
+                if (args.length < 2) { raw(sender, "&cUsage: /shadowxfp unlocator <name>"); return true; }
+                FakeData fake = find(args[1]);
+                if (fake == null) { msg(sender, "messages.not-found", "&cNot found."); return true; }
+                for (Player viewer : Bukkit.getOnlinePlayers()) sendWaypoint(viewer, fake, false);
+                getConfig().set("locator." + fake.name(), null);
+                saveConfig();
+                raw(sender, "&aVirtual locator marker removed for &f" + fake.name());
+            }
+            case "reload" -> {
                 reloadConfig();
                 loadPlayers();
                 startTasks();
@@ -564,7 +587,7 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
 
     @Override
     public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
-        if (args.length == 1) return partial(List.of("help", "create", "remove", "join", "leave", "list", "chat", "gui", "balance", "deposit", "setbalance", "top", "advancement", "skin", "reload", "info"), args[0]);
+        if (args.length == 1) return partial(List.of("help", "create", "remove", "join", "leave", "list", "chat", "gui", "balance", "deposit", "setbalance", "top", "advancement", "skin", "locator", "unlocator", "reload", "info"), args[0]);
         if (args.length == 2 && Set.of("remove", "leave", "chat", "balance", "deposit", "setbalance", "advancement", "skin", "locator", "unlocator").contains(args[0].toLowerCase(Locale.ROOT)))
             return partial(new ArrayList<>(fakePlayers.keySet()), args[1]);
         return Collections.emptyList();
