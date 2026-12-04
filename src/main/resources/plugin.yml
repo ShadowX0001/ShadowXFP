@@ -1,10 +1,10 @@
 name: ShadowXFP
-version: '${version}'
+version: '1.0.0'
 main: me.shadowx.shadowxfp.ShadowXFP
 api-version: '26.1'
 author: ShadowX
-description: Configurable virtual fake-player manager for Paper 26.x
-softdepend: [LuckPerms, DiscordSRV, Vault, PlaceholderAPI]
+description: Virtual fake-player system with TAB profiles, activity, economy and integrations
+softdepend: [packetevents, LuckPerms, DiscordSRV]
 commands:
   shadowxfp:
     description: Manage ShadowXFP virtual players
@@ -12,8 +12,8 @@ commands:
     aliases: [sxfp, fakeplayers]
 permissions:
   shadowxfp.admin:
-    description: Allows full ShadowXFP administration
+    description: Full ShadowXFP administration
     default: op
   shadowxfp.use:
-    description: Allows viewing virtual player information
+    description: View virtual player data
     default: true
