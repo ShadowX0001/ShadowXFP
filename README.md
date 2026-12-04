@@ -1,34 +1,49 @@
 # ShadowXFP
 
-A virtual fake-player manager for Paper 26.x.
+Paper 26.x virtual fake-player system. It creates client-side virtual profiles and simulated activity only: no real Player entities, NPCs, or network logins are created.
 
-## Current implementation
-- Persistent virtual-name registry (configurable).
-- Admin commands to create, remove, join/leave (simulated), list and emit chat as a virtual name.
-- Configurable randomized chat activity.
-- Configurable simulated join/leave broadcasts.
-- Optional fake-count addition to the server-list ping count.
-- Tab header/footer showing real online count and virtual-record count.
-- Reloadable YAML configuration.
-
-## Important limitations
-Virtual records are **not real Minecraft Player entities or network connections**. They do not appear as actual player rows in the TAB player list, cannot move/interact/teleport, do not affect Bukkit's internal online-player collection, and are not automatically assigned a LuckPerms group. TPA, DiscordSRV join/leave hooks, skin/profile packets, advancements, economy automation and locator-bar markers are not implemented in this initial build. Server-list ping count and tab footer are display-only simulations.
-
-## Requirements
-- Paper 26.1+
+## Compatibility
+- Paper 26.1, 26.2 and 26.3 (compile API: 26.2; plugin api-version: 26.1)
 - Java 25
+- PacketEvents 2.14.0+ is required for TAB profiles and locator waypoint packets.
+- LuckPerms and DiscordSRV are optional integrations.
+
+## Features in this build
+- Persistent virtual profiles with deterministic UUIDs.
+- PacketEvents TAB player-list rows with configurable display ping/name and optional skin texture value/signature.
+- Header/footer with real online count and virtual profile count.
+- Server-list player count and hover sample include virtual profiles.
+- Simulated create/join/remove/leave announcements and configurable random chat.
+- Simulated advancement announcements and per-profile advancement counters.
+- Virtual economy balances, periodic configurable deposits, manual balance/deposit/setbalance commands and economy leaderboard.
+- LuckPerms member parent assignment to each virtual UUID when LuckPerms is installed.
+- DiscordSRV channel notifications for simulated join/leave events when a channel ID is configured.
+- TPA/TPAHere/call tab-completion suggestions and a configurable success response when the target is a virtual profile. This is intentionally simulated: no teleport can occur.
+- Client-side locator waypoint markers at administrator-configured coordinates (26.1+ clients).
+- Admin inventory GUI for viewing/removing virtual profiles.
+- YAML settings for feature toggles, messages, activity intervals/chances, rank, ping, skin, locator and Discord channel.
 
 ## Commands
-- `/shadowxfp create <name>`
-- `/shadowxfp remove <name>`
-- `/shadowxfp join <name>`
-- `/shadowxfp leave <name>`
-- `/shadowxfp list`
-- `/shadowxfp chat <name> <message>`
-- `/shadowxfp reload`
-- `/shadowxfp info`
+- /shadowxfp create <name> / join <name>
+- /shadowxfp remove <name> / leave <name>
+- /shadowxfp list
+- /shadowxfp chat <name> <message>
+- /shadowxfp gui
+- /shadowxfp balance <name>
+- /shadowxfp deposit <name> <amount>
+- /shadowxfp setbalance <name> <amount>
+- /shadowxfp top
+- /shadowxfp advancement <name> <advancement-id>
+- /shadowxfp skin <name> <texture-value> [signature]
+- /shadowxfp locator <name> <x> <y> <z>
+- /shadowxfp unlocator <name>
+- /shadowxfp reload
+- /shadowxfp info
 
-Permission: `shadowxfp.admin` (default op).
+Permission: shadowxfp.admin (default op).
+
+## Important behavior
+Virtual profiles are not Bukkit Player objects. They cannot physically move, interact, own real inventories, or be teleported. TPA is a simulated success response. Economy and advancement activity are ShadowXFP virtual statistics, not real Vault balances or genuine player advancement progress. Locator markers are fixed coordinates set by an admin, not live tracking of a moving entity.
 
 ## Build
-Run `gradle clean build` with JDK 25. The JAR is generated in `build/libs/`. A GitHub Actions workflow is included to build and upload the JAR artifact on pushes to main.
+The GitHub Actions workflow uses Temurin JDK 25 and Maven: mvn -B -U clean verify. The JAR is uploaded as the ShadowXFP-1.0.0 workflow artifact.
