@@ -23,6 +23,7 @@ import java.util.UUID;
 
 public final class PacketEventsBridge {
     private final ShadowXFP plugin;
+    private final java.util.Set<String> trackedWaypoints = java.util.concurrent.ConcurrentHashMap.newKeySet();
 
     public PacketEventsBridge(ShadowXFP plugin) {
         this.plugin = plugin;
@@ -47,8 +48,7 @@ public final class PacketEventsBridge {
                     plugin.getLogger().warning("Could not apply configured skin for " + name + ": " + ex.getMessage());
                 }
             }
-            String displayName = ChatColor.translateAlternateColorCodes('&',
-                    config.getString("settings.tab.display-name", "&b%player%").replace("%player%", name));
+            String displayName = plugin.getTabDisplayName(name);
             WrapperPlayServerPlayerInfoUpdate.PlayerInfo info =
                     new WrapperPlayServerPlayerInfoUpdate.PlayerInfo(profile, true,
                             java.util.concurrent.ThreadLocalRandom.current().nextInt(
@@ -81,7 +81,10 @@ public final class PacketEventsBridge {
                     new Vec3iWaypointInfo(new Vector3i(config.getInt(path + ".x"),
                             config.getInt(path + ".y"), config.getInt(path + ".z"))));
             WrapperPlayServerWaypoint.Operation operation = track
-                    ? WrapperPlayServerWaypoint.Operation.TRACK : WrapperPlayServerWaypoint.Operation.UNTRACK;
+                    ? (trackedWaypoints.add(viewer.getUniqueId() + ":" + name.toLowerCase(java.util.Locale.ROOT))
+                        ? WrapperPlayServerWaypoint.Operation.TRACK : WrapperPlayServerWaypoint.Operation.UPDATE)
+                    : WrapperPlayServerWaypoint.Operation.UNTRACK;
+            if (!track) trackedWaypoints.remove(viewer.getUniqueId() + ":" + name.toLowerCase(java.util.Locale.ROOT));
             PacketEvents.getAPI().getPlayerManager().sendPacket(viewer,
                     new WrapperPlayServerWaypoint(operation, waypoint));
         } catch (Throwable ex) {
