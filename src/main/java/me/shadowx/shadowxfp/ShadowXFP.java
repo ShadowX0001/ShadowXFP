@@ -46,6 +46,8 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
     private final Map<UUID, Map<Integer, String>> openGuis = new HashMap<>();
     private final Set<String> onlineFakePlayers = new java.util.TreeSet<>(String.CASE_INSENSITIVE_ORDER);
     private final Random random = new Random();
+    private final Map<String, Integer> fakePings = new java.util.concurrent.ConcurrentHashMap<>();
+    private final Map<String, String> lastActivityMessages = new java.util.concurrent.ConcurrentHashMap<>();
     private File statsFile;
     private YamlConfiguration stats;
     private BukkitTask activityTask;
@@ -156,6 +158,13 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
     public int getVirtualOnlineCount() { return onlineFakePlayers.size(); }
     public int getVirtualProfileCount() { return fakePlayers.size(); }
     public int getRealOnlineCount() { return Bukkit.getOnlinePlayers().size(); }
+
+    public int getFakePing(String name) {
+        String key = name.toLowerCase(Locale.ROOT);
+        int min = Math.max(0, getConfig().getInt("settings.tab.ping-min", 25));
+        int max = Math.max(min, getConfig().getInt("settings.tab.ping-max", 190));
+        return fakePings.computeIfAbsent(key, ignored -> ThreadLocalRandom.current().nextInt(min, max + 1));
+    }
 
     private void registerPlaceholderExpansion() {
         if (!Bukkit.getPluginManager().isPluginEnabled("PlaceholderAPI")) return;
@@ -344,8 +353,8 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
                 getLogger().fine("LuckPerms prefix lookup for " + playerName + " unavailable: " + ex.getMessage());
             }
         }
-        if (prefix.isBlank()) prefix = getConfig().getString("settings.default-rank-prefix", "&7[MEMBER] ");
-        String configured = getConfig().getString("settings.tab.display-name", "%prefix%&b%player%%suffix%");
+        if (prefix.isBlank()) prefix = getConfig().getString("settings.default-rank-prefix", "&a[MEMBER] ");
+        String configured = getConfig().getString("settings.tab.display-name", "%prefix%&f%player%%suffix%");
         return color(configured.replace("%prefix%", prefix).replace("%suffix%", suffix).replace("%player%", playerName));
     }
 
@@ -501,14 +510,20 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
     }
 
     private void runRandomActivity() {
-        if (fakePlayers.isEmpty()) return;
-        List<FakeData> list = new ArrayList<>(fakePlayers.values());
+        List<FakeData> list = fakePlayers.values().stream().filter(this::isFakeOnline).toList();
+        if (list.isEmpty()) return;
         FakeData fake = list.get(random.nextInt(list.size()));
         if (getConfig().getBoolean("settings.activity.random-chat", true)
                 && random.nextInt(100) < clamp(getConfig().getInt("settings.activity.chat-chance-percent", 35))) {
             List<String> messages = getConfig().getStringList("settings.activity.messages");
-            if (!messages.isEmpty()) broadcast(formatFakeChat(fake,
-                    messages.get(random.nextInt(messages.size())).replace("%player%", fake.name())));
+            if (!messages.isEmpty()) {
+                String previous = lastActivityMessages.get(fake.name().toLowerCase(Locale.ROOT));
+                List<String> choices = messages.stream().filter(line -> !line.equals(previous)).toList();
+                if (choices.isEmpty()) choices = messages;
+                String selected = choices.get(random.nextInt(choices.size()));
+                lastActivityMessages.put(fake.name().toLowerCase(Locale.ROOT), selected);
+                broadcast(formatFakeChat(fake, selected.replace("%player%", fake.name())));
+            }
         }
         stats.set(key(fake) + ".playtime", stats.getLong(key(fake) + ".playtime") + Math.max(1L, getConfig().getLong("settings.activity.interval-seconds", 180L) / 60L));
         saveStats();
@@ -694,6 +709,7 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
         if (fake == null) { msg(sender, "messages.not-found", "&cVirtual player not found."); return; }
         if (isFakeOnline(fake)) { raw(sender, "&e" + fake.name() + " is already connected."); return; }
         onlineFakePlayers.add(fake.name());
+        fakePings.remove(fake.name().toLowerCase(Locale.ROOT));
         savePlayers();
         for (Player viewer : Bukkit.getOnlinePlayers()) {
             if (getConfig().getBoolean("settings.tab.enabled", true)) sendTabAdd(viewer, fake);
@@ -717,6 +733,8 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
         FakeData fake = find(name);
         if (fake == null) { msg(sender, "messages.not-found", "&cVirtual player not found."); return; }
         if (!onlineFakePlayers.remove(fake.name())) { raw(sender, "&e" + fake.name() + " is already disconnected."); return; }
+        fakePings.remove(fake.name().toLowerCase(Locale.ROOT));
+        lastActivityMessages.remove(fake.name().toLowerCase(Locale.ROOT));
         savePlayers();
         for (Player viewer : Bukkit.getOnlinePlayers()) {
             sendWaypoint(viewer, fake, false);
@@ -732,6 +750,7 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
         for (FakeData fake : new ArrayList<>(fakePlayers.values())) {
             if (isFakeOnline(fake)) continue;
             onlineFakePlayers.add(fake.name());
+            fakePings.remove(fake.name().toLowerCase(Locale.ROOT));
             connected++;
             announceJoin(fake);
             for (Player viewer : Bukkit.getOnlinePlayers()) {
@@ -751,6 +770,8 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
         int disconnected = 0;
         for (FakeData fake : new ArrayList<>(fakePlayers.values())) {
             if (!onlineFakePlayers.remove(fake.name())) continue;
+            fakePings.remove(fake.name().toLowerCase(Locale.ROOT));
+            lastActivityMessages.remove(fake.name().toLowerCase(Locale.ROOT));
             disconnected++;
             announceLeave(fake);
             for (Player viewer : Bukkit.getOnlinePlayers()) {
@@ -804,6 +825,7 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
                 if (args.length < 3) { raw(sender, "&cUsage: /shadowxfp chat <name> <message>"); return true; }
                 FakeData fake = find(args[1]);
                 if (fake == null) { msg(sender, "messages.not-found", "&cNot found."); return true; }
+                if (!isFakeOnline(fake)) { raw(sender, "&c" + fake.name() + " is disconnected; chat is paused."); return true; }
                 broadcast(formatFakeChat(fake, String.join(" ", Arrays.copyOfRange(args, 2, args.length))));
             }
             case "gui" -> {
