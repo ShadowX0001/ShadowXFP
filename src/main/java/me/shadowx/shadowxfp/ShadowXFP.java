@@ -200,7 +200,7 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
     private void refreshAllViewers() {
         for (Player viewer : Bukkit.getOnlinePlayers()) {
             refreshTabHeader(viewer);
-            if (packetEventsReady) {
+            {
                 for (FakeData fake : fakePlayers.values()) {
                     if (!isFakeOnline(fake)) continue;
                     if (getConfig().getBoolean("settings.tab.enabled", true)) sendTabAdd(viewer, fake);
@@ -403,19 +403,24 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
             // join cards: webhook display name + skin avatar. It does not require EmbedBuilder.
             // Load every DiscordSRV/JDA type through DiscordSRV's own classloader.
             Class<?> webhookUtil = Class.forName("github.scarsz.discordsrv.util.WebhookUtil", true, loader);
-            Class<?> embedType = Class.forName("net.dv8tion.jda.api.entities.MessageEmbed", true, loader);
+            // Do not Class.forName JDA's MessageEmbed: DiscordSRV may load JDA
+            // through a separate library classloader, which caused the reported
+            // ClassNotFoundException even though WebhookUtil itself was available.
+            // The final argument is null, so match its parameter by type name only.
             Method deliver = null;
             for (Method method : webhookUtil.getMethods()) {
                 Class<?>[] p = method.getParameterTypes();
                 if (method.getName().equals("deliverMessage") && java.lang.reflect.Modifier.isStatic(method.getModifiers())
                         && p.length == 5 && p[0].isInstance(channel) && p[1] == String.class
-                        && p[2] == String.class && p[3] == String.class && p[4] == embedType) {
+                        && p[2] == String.class && p[3] == String.class
+                        && p[4].getSimpleName().equals("MessageEmbed")) {
                     deliver = method;
                     break;
                 }
             }
             if (deliver == null) throw new NoSuchMethodException(
-                    "DiscordSRV WebhookUtil.deliverMessage(TextChannel,String,String,String,MessageEmbed) not found");
+                    "DiscordSRV WebhookUtil.deliverMessage(TextChannel,String,String,String,MessageEmbed) not found; available overloads: "
+                    + java.util.Arrays.toString(webhookUtil.getMethods()));
             deliver.invoke(null, channel, fake.name(), avatar, clean, null);
             getLogger().info("DiscordSRV player-style webhook queued for virtual " + discordGameChannel + ": " + fake.name());
         } catch (Throwable ex) {
@@ -467,7 +472,7 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
             refreshTabHeader(viewer);
             for (FakeData fake : fakePlayers.values()) {
                 if (!isFakeOnline(fake)) continue;
-                if (packetEventsReady && getConfig().getBoolean("settings.tab.enabled", true)) sendTabAdd(viewer, fake);
+                if (getConfig().getBoolean("settings.tab.enabled", true)) sendTabAdd(viewer, fake);
                 if (packetEventsReady && getConfig().getBoolean("settings.locator.enabled", true)) sendWaypoint(viewer, fake, true);
             }
         }
@@ -668,13 +673,13 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
         onlineFakePlayers.add(fake.name());
         savePlayers();
         for (Player viewer : Bukkit.getOnlinePlayers()) {
-            if (packetEventsReady && getConfig().getBoolean("settings.tab.enabled", true)) sendTabAdd(viewer, fake);
+            if (getConfig().getBoolean("settings.tab.enabled", true)) sendTabAdd(viewer, fake);
             if (packetEventsReady && getConfig().getBoolean("settings.locator.enabled", true)) sendWaypoint(viewer, fake, true);
             refreshTabHeader(viewer);
         }
         for (long delay : new long[]{2L, 10L, 20L, 40L}) {
             Bukkit.getScheduler().runTaskLater(this, () -> {
-                if (!isFakeOnline(fake) || !packetEventsReady) return;
+                if (!isFakeOnline(fake)) return;
                 for (Player viewer : Bukkit.getOnlinePlayers()) {
                     if (getConfig().getBoolean("settings.tab.enabled", true)) sendTabAdd(viewer, fake);
                     if (getConfig().getBoolean("settings.locator.enabled", true)) sendWaypoint(viewer, fake, true);
