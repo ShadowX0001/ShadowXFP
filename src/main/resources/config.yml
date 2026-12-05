@@ -9,11 +9,14 @@ settings:
     display-ping: 42
     ping-min: 25
     ping-max: 190
-    display-name: "&b%player%"
+    display-name: "%prefix%&b%player%%suffix%"
+    sync-interval-ticks: 20
   server-list:
     enabled: true
     include-count: true
     include-sample: true
+  chat:
+    format: "&7%prefix%&f%player%&7%suffix&8: &f%message%"
   default-group: member
   assign-luckperms-group: true
   simulated-join-leave:
@@ -21,6 +24,7 @@ settings:
     join: "&e%player% joined the game"
     leave: "&e%player% left the game"
     discord-notifications: true
+    # Leave empty to use DiscordSRV Channels mapping: join, leave, then global fallback.
     discord-channel-id: ""
   tpa:
     enabled: true
