@@ -144,6 +144,12 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
 
     private boolean isFakeOnline(FakeData fake) { return onlineFakePlayers.contains(fake.name()); }
 
+    public boolean isVirtualUuid(UUID uuid) {
+        if (uuid == null) return false;
+        for (FakeData fake : fakePlayers.values()) if (fake.uuid().equals(uuid)) return true;
+        return false;
+    }
+
     public int getVirtualOnlineCount() { return onlineFakePlayers.size(); }
     public int getVirtualProfileCount() { return fakePlayers.size(); }
     public int getRealOnlineCount() { return Bukkit.getOnlinePlayers().size(); }
@@ -333,7 +339,7 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
                 .replace("%player%", fake.name()).replace("%message%", message));
     }
 
-    private void discordNotice(String message, String discordGameChannel) {
+    private void discordNotice(String message, String discordGameChannel, FakeData fake) {
         if (!getConfig().getBoolean("settings.simulated-join-leave.discord-notifications", true)
                 || !Bukkit.getPluginManager().isPluginEnabled("DiscordSRV")) return;
         try {
@@ -344,20 +350,39 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
                 Object jda = discordSrv.getClass().getMethod("getJda").invoke(discordSrv);
                 channel = jda.getClass().getMethod("getTextChannelById", String.class).invoke(jda, channelId);
             } else {
-                // Use DiscordSRV's own Channels mapping (join/leave), then fall back to global.
-                Method destination = discordSrv.getClass().getMethod(
-                        "getDestinationTextChannelForGameChannelName", String.class);
+                Method destination = discordSrv.getClass().getMethod("getDestinationTextChannelForGameChannelName", String.class);
                 channel = destination.invoke(discordSrv, discordGameChannel);
                 if (channel == null) channel = destination.invoke(discordSrv, "global");
                 if (channel == null) channel = discordSrv.getClass().getMethod("getMainTextChannel").invoke(discordSrv);
             }
             if (channel == null) {
-                getLogger().warning("DiscordSRV has no destination channel for '" + discordGameChannel
-                        + "'. Configure Channels in DiscordSRV config.yml.");
+                getLogger().warning("DiscordSRV has no destination channel for '" + discordGameChannel + "'.");
                 return;
             }
-            Object action = channel.getClass().getMethod("sendMessage", CharSequence.class)
-                    .invoke(channel, ChatColor.stripColor(color(message)));
+            String clean = ChatColor.stripColor(color(message));
+            if (getConfig().getBoolean("settings.simulated-join-leave.discord-embed.enabled", true)) {
+                try {
+                    ClassLoader loader = discordSrv.getClass().getClassLoader();
+                    Class<?> builderType = Class.forName("net.dv8tion.jda.api.EmbedBuilder", true, loader);
+                    Class<?> embedType = Class.forName("net.dv8tion.jda.api.entities.MessageEmbed", true, loader);
+                    Object builder = builderType.getConstructor().newInstance();
+                    String avatar = getConfig().getString("settings.simulated-join-leave.discord-embed.avatar-url",
+                            "https://mc-heads.net/avatar/%player%/64").replace("%player%", fake.name())
+                            .replace("%uuid%", fake.uuid().toString());
+                    builderType.getMethod("setAuthor", String.class, String.class, String.class)
+                            .invoke(builder, fake.name(), null, avatar);
+                    builderType.getMethod("setDescription", CharSequence.class).invoke(builder, clean);
+                    Object embed = builderType.getMethod("build").invoke(builder);
+                    Object embeds = java.lang.reflect.Array.newInstance(embedType, 1);
+                    java.lang.reflect.Array.set(embeds, 0, embed);
+                    Object action = channel.getClass().getMethod("sendMessageEmbeds", embeds.getClass()).invoke(channel, embeds);
+                    action.getClass().getMethod("queue").invoke(action);
+                    return;
+                } catch (Throwable embedError) {
+                    getLogger().fine("DiscordSRV rich join embed unavailable; sending configured text fallback: " + embedError.getMessage());
+                }
+            }
+            Object action = channel.getClass().getMethod("sendMessage", CharSequence.class).invoke(channel, clean);
             action.getClass().getMethod("queue").invoke(action);
         } catch (ReflectiveOperationException | LinkageError ex) {
             getLogger().warning("DiscordSRV notification failed: " + ex.getMessage());
@@ -368,14 +393,14 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
         String message = getConfig().getString("settings.simulated-join-leave.join", "&e%player% joined the game")
                 .replace("%player%", fake.name());
         if (getConfig().getBoolean("settings.simulated-join-leave.broadcast", true)) broadcast(message);
-        discordNotice(message, "join");
+        discordNotice(message, "join", fake);
     }
 
     private void announceLeave(FakeData fake) {
         String message = getConfig().getString("settings.simulated-join-leave.leave", "&e%player% left the game")
                 .replace("%player%", fake.name());
         if (getConfig().getBoolean("settings.simulated-join-leave.broadcast", true)) broadcast(message);
-        discordNotice(message, "leave");
+        discordNotice(message, "leave", fake);
     }
 
     private void startTasks() {
