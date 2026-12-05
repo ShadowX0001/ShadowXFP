@@ -11,6 +11,7 @@ settings:
     ping-max: 190
     display-name: "%prefix%&b%player%%suffix%"
     sync-interval-ticks: 20
+    # TAB's own %online% placeholder is overridden to include connected virtual players.
   server-list:
     enabled: true
     include-count: true
