@@ -10,14 +10,14 @@ settings:
     ping-min: 25
     ping-max: 190
     display-name: "%prefix%&b%player%%suffix%"
-    sync-interval-ticks: 20
+    sync-interval-ticks: 10
     # TAB's own %online% placeholder is overridden to include connected virtual players.
   server-list:
     enabled: true
     include-count: true
     include-sample: true
   chat:
-    format: "&7%prefix%&f%player%&7%suffix&8: &f%message%"
+    format: "%prefix%&f%player%%suffix%&8: &f%message%"
   default-group: member
   assign-luckperms-group: true
   simulated-join-leave:
@@ -44,9 +44,9 @@ settings:
     economy-min: 1.0
     economy-max: 25.0
     messages:
-      - "&7[&b%player%&7] &fAnyone online?"
-      - "&7[&b%player%&7] &fHello everyone!"
-      - "&7[&b%player%&7] &fNice day on the server."
+      - "Anyone online?"
+      - "Hello everyone!"
+      - "Nice day on the server."
     advancements:
       - "story/mine_stone"
       - "story/iron_tools"
