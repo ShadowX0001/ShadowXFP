@@ -31,7 +31,7 @@ settings:
       enabled: true
       avatar-url: "https://mc-heads.net/avatar/%player%/64"
     discord-webhook:
-      enabled: false
+      enabled: true
       fallback-to-bot-message: true
   tpa:
     enabled: true
