@@ -5,13 +5,15 @@ Paper 26.x virtual fake-player system. It creates client-side virtual profiles a
 ## Compatibility
 - Paper 26.1, 26.2 and 26.3 (compile API: 26.2; plugin api-version: 26.1)
 - Java 25
-- PacketEvents 2.14.0+ is required for TAB profiles and locator waypoint packets.
+- PacketEvents 2.14.0+ is required for TAB profiles and locator waypoint packets. PlaceholderAPI is optional and provides scoreboard placeholders.
 - LuckPerms and DiscordSRV are optional integrations.
 
 ## Features in this build
 - Persistent virtual profiles with deterministic UUIDs.
 - PacketEvents TAB player-list rows with configurable display ping/name and optional skin texture value/signature.
-- Header/footer with real online count and virtual profile count.
+- Header/footer with real online count and virtual profile count; virtual TAB rows are re-synchronized periodically to survive other plugins refreshing the tab list.
+- Randomized fake-player ping values between configurable minimum and maximum.
+- PlaceholderAPI placeholders: `%shadowxfp_online%`, `%shadowxfp_real_online%`, `%shadowxfp_fake_online%`, `%shadowxfp_fake_total%`.
 - Server-list player count and hover sample include virtual profiles.
 - Simulated create/join/remove/leave announcements and configurable random chat.
 - Simulated advancement announcements and per-profile advancement counters.
@@ -19,7 +21,7 @@ Paper 26.x virtual fake-player system. It creates client-side virtual profiles a
 - LuckPerms member parent assignment to each virtual UUID when LuckPerms is installed.
 - DiscordSRV channel notifications for simulated join/leave events when a channel ID is configured.
 - TPA/TPAHere/call tab-completion suggestions and a configurable success response when the target is a virtual profile. This is intentionally simulated: no teleport can occur.
-- Client-side locator waypoint markers at administrator-configured coordinates (26.1+ clients).
+- Client-side locator waypoint markers at administrator-configured coordinates (26.1+ clients), using a stable string waypoint ID for static locations.
 - Admin inventory GUI for viewing/removing virtual profiles.
 - YAML settings for feature toggles, messages, activity intervals/chances, rank, ping, skin, locator and Discord channel.
 
