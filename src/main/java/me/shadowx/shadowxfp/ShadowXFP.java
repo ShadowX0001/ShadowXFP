@@ -509,7 +509,7 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
                             && (builtEmbed == null || m.getParameterTypes()[4].isInstance(builtEmbed)))
                     .findFirst().orElseThrow(() -> new NoSuchMethodException(
                             "No compatible DiscordSRV WebhookUtil.deliverMessage method for runtime channel "
-                                    + channel.getClass().getName()));
+                                    + resolvedChannel.getClass().getName()));
             if (builtEmbed != null) deliver.invoke(null, resolvedChannel, botName, playerAvatar, "", builtEmbed);
             else deliver.invoke(null, resolvedChannel, botName, botAvatar, embedText, null);
             getLogger().info("DiscordSRV " + eventKey + " notification delivered for virtual player: " + fake.name());
