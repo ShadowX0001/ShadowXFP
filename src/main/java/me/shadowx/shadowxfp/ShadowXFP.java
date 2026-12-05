@@ -404,21 +404,46 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
                 return;
             }
 
-            String clean = ChatColor.stripColor(color(message));
-            String avatar = getConfig().getString("settings.simulated-join-leave.discord-embed.avatar-url",
+            String eventKey = discordGameChannel.equalsIgnoreCase("leave") ? "leave" : "join";
+            String fallbackText = ChatColor.stripColor(color(message));
+            String embedText = getConfig().getString(
+                    "settings.simulated-join-leave.discord-embed." + eventKey + "-message",
+                    eventKey.equals("leave") ? "%player% left the server" : "%player% joined the server")
+                    .replace("%player%", fake.name());
+            String playerAvatar = getConfig().getString(
+                    "settings.simulated-join-leave.discord-embed.avatar-url",
                     "https://mc-heads.net/avatar/%player%/64").replace("%player%", fake.name());
 
-            // JDA is loaded as a library by DiscordSRV. Resolve its API types with
-            // the JDA runtime classloader, NOT DiscordSRV's plugin classloader.
             Class<?> textChannelClass = Class.forName("net.dv8tion.jda.api.entities.TextChannel", true, jdaLoader);
             Class<?> messageEmbedClass = Class.forName("net.dv8tion.jda.api.entities.MessageEmbed", true, jdaLoader);
             Class<?> webhookUtil = Class.forName("github.scarsz.discordsrv.util.WebhookUtil", true,
                     discordSrv.getClass().getClassLoader());
             Method deliver = webhookUtil.getMethod("deliverMessage", textChannelClass,
                     String.class, String.class, String.class, messageEmbedClass);
-            deliver.invoke(null, channel, fake.name(), avatar, clean, null);
-            getLogger().info("DiscordSRV webhook accepted for virtual " + discordGameChannel + ": " + fake.name()
-                    + " (skin avatar: " + avatar + ")");
+
+            Object selfUser = jda.getClass().getMethod("getSelfUser").invoke(jda);
+            String botName = String.valueOf(selfUser.getClass().getMethod("getName").invoke(selfUser));
+            String botAvatar = String.valueOf(selfUser.getClass().getMethod("getEffectiveAvatarUrl").invoke(selfUser));
+
+            if (getConfig().getBoolean("settings.simulated-join-leave.discord-embed.enabled", true)) {
+                Class<?> embedBuilderClass = Class.forName("net.dv8tion.jda.api.EmbedBuilder", true, jdaLoader);
+                Object builder = embedBuilderClass.getConstructor().newInstance();
+                String colorPath = "settings.simulated-join-leave.discord-embed." + eventKey + "-color";
+                String colorValue = getConfig().getString(colorPath,
+                        eventKey.equals("leave") ? "#ff0000" : "#00ff00");
+                java.awt.Color embedColor = java.awt.Color.decode(colorValue);
+                embedBuilderClass.getMethod("setColor", java.awt.Color.class).invoke(builder, embedColor);
+                embedBuilderClass.getMethod("setAuthor", String.class, String.class, String.class)
+                        .invoke(builder, embedText, null, playerAvatar);
+                Object embed = embedBuilderClass.getMethod("build").invoke(builder);
+                // Match DiscordSRV's normal join/leave style: bot identity + colored embed,
+                // with the player's skin head shown as the embed author icon.
+                deliver.invoke(null, channel, botName, botAvatar, "", embed);
+            } else {
+                deliver.invoke(null, channel, botName, botAvatar,
+                        embedText.isBlank() ? fallbackText : embedText, null);
+            }
+            getLogger().info("DiscordSRV " + eventKey + " embed delivered for virtual player: " + fake.name());
         } catch (Throwable ex) {
             Throwable cause = ex instanceof java.lang.reflect.InvocationTargetException invocation
                     && invocation.getCause() != null ? invocation.getCause() : ex;
