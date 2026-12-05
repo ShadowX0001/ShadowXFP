@@ -53,6 +53,7 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
     private BukkitTask tabSyncTask;
     private boolean packetEventsReady;
     private Object packetBridge;
+    private Object nmsTabBridge;
 
     private record FakeData(String name, UUID uuid) {}
 
@@ -62,6 +63,7 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
         loadStats();
         loadPlayers();
         packetEventsReady = initializePacketBridge();
+        initializeNmsTabBridge();
         Bukkit.getPluginManager().registerEvents(this, this);
         registerPlaceholderExpansion();
         registerTabPlaceholders();
@@ -239,6 +241,17 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
         }
     }
 
+    private void initializeNmsTabBridge() {
+        try {
+            Class<?> bridge = Class.forName("me.shadowx.shadowxfp.NmsTabBridge", true, getClass().getClassLoader());
+            nmsTabBridge = bridge.getConstructor(ShadowXFP.class).newInstance(this);
+            getLogger().info("Native Paper TAB entry bridge initialized.");
+        } catch (Throwable ex) {
+            nmsTabBridge = null;
+            getLogger().severe("Native Paper TAB bridge unavailable: " + ex.getClass().getSimpleName() + ": " + ex.getMessage());
+        }
+    }
+
     private void invokePacketBridge(String method, Class<?>[] parameterTypes, Object... arguments) {
         if (packetBridge == null) return;
         try {
@@ -249,9 +262,12 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
     }
 
     private void sendTabAdd(Player viewer, FakeData fake) {
-        invokePacketBridge("sendTabAdd",
-                new Class<?>[]{Player.class, String.class, UUID.class},
-                viewer, fake.name(), fake.uuid());
+        if (nmsTabBridge != null) {
+            try { nmsTabBridge.getClass().getMethod("add", Player.class, String.class, UUID.class)
+                    .invoke(nmsTabBridge, viewer, fake.name(), fake.uuid()); return; }
+            catch (Throwable ex) { getLogger().warning("Native TAB add failed for " + fake.name() + ": " + ex.getMessage()); }
+        }
+        invokePacketBridge("sendTabAdd", new Class<?>[]{Player.class, String.class, UUID.class}, viewer, fake.name(), fake.uuid());
     }
 
     private void sendWaypoint(Player viewer, FakeData fake, boolean track) {
@@ -261,9 +277,12 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
     }
 
     private void sendTabRemove(Player viewer, FakeData fake) {
-        invokePacketBridge("sendTabRemove",
-                new Class<?>[]{Player.class, UUID.class},
-                viewer, fake.uuid());
+        if (nmsTabBridge != null) {
+            try { nmsTabBridge.getClass().getMethod("remove", Player.class, UUID.class)
+                    .invoke(nmsTabBridge, viewer, fake.uuid()); return; }
+            catch (Throwable ex) { getLogger().warning("Native TAB remove failed: " + ex.getMessage()); }
+        }
+        invokePacketBridge("sendTabRemove", new Class<?>[]{Player.class, UUID.class}, viewer, fake.uuid());
     }
 
     private void applyDefaultRank(FakeData fake) {
@@ -364,28 +383,28 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
             }
 
             String clean = ChatColor.stripColor(color(message));
+            String avatar = getConfig().getString("settings.simulated-join-leave.discord-embed.avatar-url",
+                    "https://mc-heads.net/avatar/%player%/64").replace("%player%", fake.name());
 
-            // Virtual players are not Bukkit Player instances, so DiscordSRV's real
-            // PlayerJoinEvent handler cannot process them. Send the same join/leave
-            // line through DiscordSRV's own bot account to the mapped text channel.
-            // Do not use WebhookUtil here: that creates a player-named webhook sender,
-            // which is not the configured DiscordSRV bot identity requested by the server.
-            Class<?> discordUtil = Class.forName("github.scarsz.discordsrv.util.DiscordUtil", true, loader);
-            Method send = null;
-            for (Method method : discordUtil.getMethods()) {
+            // DiscordSRV's WebhookUtil is the exact mechanism used for its player-style
+            // join cards: webhook display name + skin avatar. It does not require EmbedBuilder.
+            // Load every DiscordSRV/JDA type through DiscordSRV's own classloader.
+            Class<?> webhookUtil = Class.forName("github.scarsz.discordsrv.util.WebhookUtil", true, loader);
+            Class<?> embedType = Class.forName("net.dv8tion.jda.api.entities.MessageEmbed", true, loader);
+            Method deliver = null;
+            for (Method method : webhookUtil.getMethods()) {
                 Class<?>[] p = method.getParameterTypes();
-                if (method.getName().equals("sendMessage") && p.length == 2
-                        && p[0].isInstance(channel) && p[1] == String.class) {
-                    send = method;
+                if (method.getName().equals("deliverMessage") && java.lang.reflect.Modifier.isStatic(method.getModifiers())
+                        && p.length == 5 && p[0].isInstance(channel) && p[1] == String.class
+                        && p[2] == String.class && p[3] == String.class && p[4] == embedType) {
+                    deliver = method;
                     break;
                 }
             }
-            if (send == null) {
-                throw new NoSuchMethodException("DiscordSRV DiscordUtil.sendMessage(TextChannel,String) not found");
-            }
-            send.invoke(null, channel, clean);
-            getLogger().info("DiscordSRV bot join/leave message sent for virtual " + discordGameChannel
-                    + ": " + fake.name());
+            if (deliver == null) throw new NoSuchMethodException(
+                    "DiscordSRV WebhookUtil.deliverMessage(TextChannel,String,String,String,MessageEmbed) not found");
+            deliver.invoke(null, channel, fake.name(), avatar, clean, null);
+            getLogger().info("DiscordSRV player-style webhook queued for virtual " + discordGameChannel + ": " + fake.name());
         } catch (Throwable ex) {
             Throwable cause = ex instanceof java.lang.reflect.InvocationTargetException invocation
                     && invocation.getCause() != null ? invocation.getCause() : ex;
