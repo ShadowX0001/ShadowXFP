@@ -238,24 +238,101 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
                 || !Bukkit.getPluginManager().isPluginEnabled("LuckPerms")) return;
         String group = getConfig().getString("settings.default-group", "member");
         if (group == null || !group.matches("[A-Za-z0-9_-]+")) return;
-        Bukkit.dispatchCommand(Bukkit.getConsoleSender(),
-                "lp user " + fake.uuid() + " parent add " + group);
+        String command = "lp user " + fake.uuid() + " parent add " + group;
+        boolean dispatched = Bukkit.dispatchCommand(Bukkit.getConsoleSender(), command);
+        if (!dispatched) {
+            dispatched = Bukkit.dispatchCommand(Bukkit.getConsoleSender(),
+                    "luckperms:lp user " + fake.uuid() + " parent add " + group);
+        }
+        if (!dispatched) getLogger().warning("Could not dispatch LuckPerms group assignment for " + fake.name()
+                + ". Check that the '" + group + "' group exists.");
+        // LuckPerms may finish loading the offline user asynchronously; refresh the profile after the command.
+        Bukkit.getScheduler().runTaskLater(this, () -> {
+            if (isFakeOnline(fake)) {
+                for (Player viewer : Bukkit.getOnlinePlayers()) sendTabAdd(viewer, fake);
+            }
+        }, 40L);
     }
 
-    private void discordNotice(String message) {
+    public String getTabDisplayName(String playerName) {
+        FakeData fake = find(playerName);
+        String prefix = "";
+        String suffix = "";
+        if (fake != null && Bukkit.getPluginManager().isPluginEnabled("LuckPerms")) {
+            try {
+                Class<?> provider = Class.forName("net.luckperms.api.LuckPermsProvider");
+                Object luckPerms = provider.getMethod("get").invoke(null);
+                Object userManager = luckPerms.getClass().getMethod("getUserManager").invoke(luckPerms);
+                Object user = userManager.getClass().getMethod("getUser", UUID.class).invoke(userManager, fake.uuid());
+                if (user != null) {
+                    Object cached = user.getClass().getMethod("getCachedData").invoke(user);
+                    Object meta = cached.getClass().getMethod("getMetaData").invoke(cached);
+                    Object p = meta.getClass().getMethod("getPrefix").invoke(meta);
+                    Object s = meta.getClass().getMethod("getSuffix").invoke(meta);
+                    if (p instanceof String value) prefix = value;
+                    if (s instanceof String value) suffix = value;
+                }
+            } catch (Throwable ex) {
+                getLogger().fine("LuckPerms prefix lookup for " + playerName + " unavailable: " + ex.getMessage());
+            }
+        }
+        String configured = getConfig().getString("settings.tab.display-name", "&b%player%");
+        return color(configured.replace("%prefix%", prefix).replace("%suffix%", suffix).replace("%player%", playerName));
+    }
+
+    private String formatFakeChat(FakeData fake, String message) {
+        String prefix = "";
+        String suffix = "";
+        if (Bukkit.getPluginManager().isPluginEnabled("LuckPerms")) {
+            try {
+                Class<?> provider = Class.forName("net.luckperms.api.LuckPermsProvider");
+                Object luckPerms = provider.getMethod("get").invoke(null);
+                Object userManager = luckPerms.getClass().getMethod("getUserManager").invoke(luckPerms);
+                Object user = userManager.getClass().getMethod("getUser", UUID.class).invoke(userManager, fake.uuid());
+                if (user != null) {
+                    Object cached = user.getClass().getMethod("getCachedData").invoke(user);
+                    Object meta = cached.getClass().getMethod("getMetaData").invoke(cached);
+                    Object p = meta.getClass().getMethod("getPrefix").invoke(meta);
+                    Object s = meta.getClass().getMethod("getSuffix").invoke(meta);
+                    if (p instanceof String value) prefix = value;
+                    if (s instanceof String value) suffix = value;
+                }
+            } catch (Throwable ex) {
+                getLogger().fine("LuckPerms chat meta lookup unavailable: " + ex.getMessage());
+            }
+        }
+        String format = getConfig().getString("settings.chat.format", "&7%prefix%&f%player%&7%suffix&8: &f%message%");
+        return color(format.replace("%prefix%", prefix).replace("%suffix%", suffix)
+                .replace("%player%", fake.name()).replace("%message%", message));
+    }
+
+    private void discordNotice(String message, String discordGameChannel) {
         if (!getConfig().getBoolean("settings.simulated-join-leave.discord-notifications", true)
                 || !Bukkit.getPluginManager().isPluginEnabled("DiscordSRV")) return;
-        String channelId = getConfig().getString("settings.simulated-join-leave.discord-channel-id", "").trim();
-        if (channelId.isEmpty()) return;
         try {
             Object discordSrv = Bukkit.getPluginManager().getPlugin("DiscordSRV");
-            Method getJda = discordSrv.getClass().getMethod("getJda");
-            Object jda = getJda.invoke(discordSrv);
-            Object channel = jda.getClass().getMethod("getTextChannelById", String.class).invoke(jda, channelId);
-            if (channel == null) return;
-            Object action = channel.getClass().getMethod("sendMessage", CharSequence.class).invoke(channel, ChatColor.stripColor(color(message)));
+            Object channel = null;
+            String channelId = getConfig().getString("settings.simulated-join-leave.discord-channel-id", "").trim();
+            if (!channelId.isEmpty()) {
+                Object jda = discordSrv.getClass().getMethod("getJda").invoke(discordSrv);
+                channel = jda.getClass().getMethod("getTextChannelById", String.class).invoke(jda, channelId);
+            } else {
+                // Use DiscordSRV's own Channels mapping (join/leave), then fall back to global.
+                Method destination = discordSrv.getClass().getMethod(
+                        "getDestinationTextChannelForGameChannelName", String.class);
+                channel = destination.invoke(discordSrv, discordGameChannel);
+                if (channel == null) channel = destination.invoke(discordSrv, "global");
+                if (channel == null) channel = discordSrv.getClass().getMethod("getMainTextChannel").invoke(discordSrv);
+            }
+            if (channel == null) {
+                getLogger().warning("DiscordSRV has no destination channel for '" + discordGameChannel
+                        + "'. Configure Channels in DiscordSRV config.yml.");
+                return;
+            }
+            Object action = channel.getClass().getMethod("sendMessage", CharSequence.class)
+                    .invoke(channel, ChatColor.stripColor(color(message)));
             action.getClass().getMethod("queue").invoke(action);
-        } catch (ReflectiveOperationException ex) {
+        } catch (ReflectiveOperationException | LinkageError ex) {
             getLogger().warning("DiscordSRV notification failed: " + ex.getMessage());
         }
     }
@@ -264,20 +341,21 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
         String message = getConfig().getString("settings.simulated-join-leave.join", "&e%player% joined the game")
                 .replace("%player%", fake.name());
         if (getConfig().getBoolean("settings.simulated-join-leave.broadcast", true)) broadcast(message);
-        if (getConfig().getBoolean("settings.simulated-join-leave.discord-notifications", true)) discordNotice(message);
+        discordNotice(message, "join");
     }
 
     private void announceLeave(FakeData fake) {
         String message = getConfig().getString("settings.simulated-join-leave.leave", "&e%player% left the game")
                 .replace("%player%", fake.name());
         if (getConfig().getBoolean("settings.simulated-join-leave.broadcast", true)) broadcast(message);
-        if (getConfig().getBoolean("settings.simulated-join-leave.discord-notifications", true)) discordNotice(message);
+        discordNotice(message, "leave");
     }
 
     private void startTasks() {
         cancelTasks();
         if (tabSyncTask != null) tabSyncTask.cancel();
-        tabSyncTask = Bukkit.getScheduler().runTaskTimer(this, this::syncVirtualPlayers, 40L, 100L);
+        long syncTicks = Math.max(5L, getConfig().getLong("settings.tab.sync-interval-ticks", 20L));
+        tabSyncTask = Bukkit.getScheduler().runTaskTimer(this, this::syncVirtualPlayers, 20L, syncTicks);
         if (getConfig().getBoolean("settings.activity.enabled", true)) {
             long interval = Math.max(20L, getConfig().getLong("settings.activity.interval-seconds", 180L)) * 20L;
             activityTask = Bukkit.getScheduler().runTaskTimer(this, this::runRandomActivity, interval, interval);
@@ -296,13 +374,12 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
     }
 
     private void syncVirtualPlayers() {
-        if (!packetEventsReady) return;
         for (Player viewer : Bukkit.getOnlinePlayers()) {
             refreshTabHeader(viewer);
             for (FakeData fake : fakePlayers.values()) {
                 if (!isFakeOnline(fake)) continue;
-                if (getConfig().getBoolean("settings.tab.enabled", true)) sendTabAdd(viewer, fake);
-                sendWaypoint(viewer, fake, true);
+                if (packetEventsReady && getConfig().getBoolean("settings.tab.enabled", true)) sendTabAdd(viewer, fake);
+                if (packetEventsReady && getConfig().getBoolean("settings.locator.enabled", true)) sendWaypoint(viewer, fake, true);
             }
         }
     }
@@ -346,17 +423,19 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
 
     @EventHandler
     public void onJoin(PlayerJoinEvent event) {
-        Bukkit.getScheduler().runTaskLater(this, () -> {
-            Player player = event.getPlayer();
-            refreshTabHeader(player);
-            if (packetEventsReady) {
+        Player player = event.getPlayer();
+        for (long delay : new long[]{20L, 40L, 80L}) {
+            Bukkit.getScheduler().runTaskLater(this, () -> {
+                if (!player.isOnline()) return;
+                refreshTabHeader(player);
+                if (!packetEventsReady) return;
                 for (FakeData fake : fakePlayers.values()) {
                     if (!isFakeOnline(fake)) continue;
                     if (getConfig().getBoolean("settings.tab.enabled", true)) sendTabAdd(player, fake);
-                    sendWaypoint(player, fake, true);
+                    if (getConfig().getBoolean("settings.locator.enabled", true)) sendWaypoint(player, fake, true);
                 }
-            }
-        }, 20L);
+            }, delay);
+        }
     }
 
     @EventHandler(priority = EventPriority.HIGH)
@@ -500,9 +579,16 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
         savePlayers();
         for (Player viewer : Bukkit.getOnlinePlayers()) {
             if (packetEventsReady && getConfig().getBoolean("settings.tab.enabled", true)) sendTabAdd(viewer, fake);
-            sendWaypoint(viewer, fake, true);
+            if (packetEventsReady && getConfig().getBoolean("settings.locator.enabled", true)) sendWaypoint(viewer, fake, true);
             refreshTabHeader(viewer);
         }
+        Bukkit.getScheduler().runTaskLater(this, () -> {
+            if (!isFakeOnline(fake) || !packetEventsReady) return;
+            for (Player viewer : Bukkit.getOnlinePlayers()) {
+                if (getConfig().getBoolean("settings.tab.enabled", true)) sendTabAdd(viewer, fake);
+                if (getConfig().getBoolean("settings.locator.enabled", true)) sendWaypoint(viewer, fake, true);
+            }
+        }, 10L);
         announceJoin(fake);
         raw(sender, "&aConnected virtual player &f" + fake.name() + "&a.");
     }
