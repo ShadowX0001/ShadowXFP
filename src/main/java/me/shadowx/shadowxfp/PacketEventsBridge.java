@@ -30,7 +30,7 @@ public final class PacketEventsBridge {
     private final java.util.Set<String> intentionalRemovals = ConcurrentHashMap.newKeySet();
     public PacketEventsBridge(ShadowXFP plugin) {
         this.plugin = plugin;
-        PacketEvents.getAPI().getEventManager().registerListener(new PacketListenerAbstract(PacketListenerPriority.MONITOR) {
+        PacketEvents.getAPI().getEventManager().registerListener(new PacketListenerAbstract(PacketListenerPriority.HIGHEST) {
             @Override public void onPacketSend(PacketSendEvent event) {
                 try {
                     if (event.getPacketType() == com.github.retrooper.packetevents.protocol.packettype.PacketType.Play.Server.PLAYER_INFO_REMOVE) {
