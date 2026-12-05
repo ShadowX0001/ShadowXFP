@@ -5,7 +5,7 @@ settings:
   tab:
     enabled: true
     header: "&8&m---------------- &b&lShadowXFP &8&m----------------"
-    footer: "&7Players: &a%online%&7/&f%max% &8| &bVirtual: &f%fake%"
+    footer: "&7Players: &a%online%&7/&f%max% &8| &7Real: &f%real% &8| &bVirtual: &f%fake%"
     display-ping: 42
     display-name: "&b%player%"
   server-list:
@@ -16,8 +16,8 @@ settings:
   assign-luckperms-group: true
   simulated-join-leave:
     broadcast: true
-    join: "&8[&a+&8] &b%player% &7joined the server."
-    leave: "&8[&c-&8] &b%player% &7left the server."
+    join: "&e%player% joined the game"
+    leave: "&e%player% left the game"
     discord-notifications: true
     discord-channel-id: ""
   tpa:
@@ -50,7 +50,6 @@ settings:
     enabled: true
   locator:
     enabled: true
-    # Per-player texture properties are stored in skins.<player>.value and skins.<player>.signature
   gui:
     title: "&8ShadowXFP &7» &bVirtual Players"
     rows: 6
