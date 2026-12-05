@@ -498,18 +498,20 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
             // This works across DiscordSRV/JDA releases where TextChannel's classloader or
             // method signature differs, and avoids Class.forName("...TextChannel").
             Class<?> webhookUtil = Class.forName("github.scarsz.discordsrv.util.WebhookUtil", true, discordLoader);
+            final Object resolvedChannel = channel;
+            final Object builtEmbed = embed;
             Method deliver = Arrays.stream(webhookUtil.getMethods())
                     .filter(m -> m.getName().equals("deliverMessage") && m.getParameterCount() == 5
-                            && m.getParameterTypes()[0].isInstance(channel)
+                            && m.getParameterTypes()[0].isInstance(resolvedChannel)
                             && m.getParameterTypes()[1] == String.class
                             && m.getParameterTypes()[2] == String.class
                             && m.getParameterTypes()[3] == String.class
-                            && (embed == null || m.getParameterTypes()[4].isInstance(embed)))
+                            && (builtEmbed == null || m.getParameterTypes()[4].isInstance(builtEmbed)))
                     .findFirst().orElseThrow(() -> new NoSuchMethodException(
                             "No compatible DiscordSRV WebhookUtil.deliverMessage method for runtime channel "
                                     + channel.getClass().getName()));
-            if (embed != null) deliver.invoke(null, channel, botName, playerAvatar, "", embed);
-            else deliver.invoke(null, channel, botName, botAvatar, embedText, null);
+            if (builtEmbed != null) deliver.invoke(null, resolvedChannel, botName, playerAvatar, "", builtEmbed);
+            else deliver.invoke(null, resolvedChannel, botName, botAvatar, embedText, null);
             getLogger().info("DiscordSRV " + eventKey + " notification delivered for virtual player: " + fake.name());
         } catch (Throwable ex) {
             Throwable cause = ex instanceof java.lang.reflect.InvocationTargetException invocation
