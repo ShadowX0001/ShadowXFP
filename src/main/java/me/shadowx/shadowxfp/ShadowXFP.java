@@ -491,10 +491,49 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
         raw(sender, "&cDisconnected virtual player &f" + fake.name() + "&c.");
     }
 
+    private void connectAll(CommandSender sender) {
+        int connected = 0;
+        for (FakeData fake : new ArrayList<>(fakePlayers.values())) {
+            if (isFakeOnline(fake)) continue;
+            onlineFakePlayers.add(fake.name());
+            connected++;
+            announceJoin(fake);
+            for (Player viewer : Bukkit.getOnlinePlayers()) {
+                if (packetEventsReady && getConfig().getBoolean("settings.tab.enabled", true)) sendTabAdd(viewer, fake);
+                sendWaypoint(viewer, fake, true);
+            }
+        }
+        if (connected > 0) {
+            savePlayers();
+            for (Player viewer : Bukkit.getOnlinePlayers()) refreshTabHeader(viewer);
+        }
+        raw(sender, connected == 0 ? "&eAll virtual profiles are already connected."
+                : "&aConnected &f" + connected + "&a virtual profile(s).");
+    }
+
+    private void disconnectAll(CommandSender sender) {
+        int disconnected = 0;
+        for (FakeData fake : new ArrayList<>(fakePlayers.values())) {
+            if (!onlineFakePlayers.remove(fake.name())) continue;
+            disconnected++;
+            announceLeave(fake);
+            for (Player viewer : Bukkit.getOnlinePlayers()) {
+                sendWaypoint(viewer, fake, false);
+                sendTabRemove(viewer, fake);
+            }
+        }
+        if (disconnected > 0) {
+            savePlayers();
+            for (Player viewer : Bukkit.getOnlinePlayers()) refreshTabHeader(viewer);
+        }
+        raw(sender, disconnected == 0 ? "&eAll virtual profiles are already disconnected."
+                : "&cDisconnected &f" + disconnected + "&c virtual profile(s).");
+    }
+
     @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
         if (args.length == 0 || args[0].equalsIgnoreCase("help")) {
-            raw(sender, "&bCommands: &fcreate <name>, connect <name>, disconnect <name>, remove <name>, list, chat <name> <message>, gui, stats <name>, balance <name>, deposit <name> <amount>, setbalance <name> <amount>, top [balance|advancements|playtime], advancement <name> <id>, skin <name> <texture-value> [signature], locator <name> <x> <y> <z>, unlocator <name>, reload, info");
+            raw(sender, "&bCommands: &fcreate <name>, connect <name>, disconnect <name>, connectall, disconnectall, remove <name>, list, chat <name> <message>, gui, stats <name>, balance <name>, deposit <name> <amount>, setbalance <name> <amount>, top [balance|advancements|playtime], advancement <name> <id>, skin <name> <texture-value> [signature], locator <name> <x> <y> <z>, unlocator <name>, reload, info");
             return true;
         }
         if (!sender.hasPermission("shadowxfp.admin") && !args[0].equalsIgnoreCase("list")
@@ -515,6 +554,8 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
                 if (args.length < 2) { raw(sender, "&cUsage: /shadowxfp disconnect <name>"); return true; }
                 disconnectFake(sender, args[1]);
             }
+            case "connectall" -> connectAll(sender);
+            case "disconnectall" -> disconnectAll(sender);
             case "remove" -> {
                 if (args.length < 2) { raw(sender, "&cUsage: /shadowxfp remove <name>"); return true; }
                 removeFake(sender, args[1]);
@@ -650,7 +691,7 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
 
     @Override
     public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
-        if (args.length == 1) return partial(List.of("help", "create", "connect", "disconnect", "remove", "join", "leave", "list", "chat", "gui", "stats", "balance", "deposit", "setbalance", "top", "advancement", "skin", "locator", "unlocator", "reload", "info"), args[0]);
+        if (args.length == 1) return partial(List.of("help", "create", "connect", "disconnect", "connectall", "disconnectall", "remove", "join", "leave", "list", "chat", "gui", "stats", "balance", "deposit", "setbalance", "top", "advancement", "skin", "locator", "unlocator", "reload", "info"), args[0]);
         if (args.length == 2 && Set.of("connect", "disconnect", "remove", "join", "leave", "chat", "stats", "balance", "deposit", "setbalance", "advancement", "skin", "locator", "unlocator").contains(args[0].toLowerCase(Locale.ROOT)))
             return partial(new ArrayList<>(fakePlayers.keySet()), args[1]);
         return Collections.emptyList();
