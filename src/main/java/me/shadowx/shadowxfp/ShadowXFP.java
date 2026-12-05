@@ -159,10 +159,11 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
     }
 
     private void refreshTabHeader(Player viewer) {
-        if (!getConfig().getBoolean("settings.tab.enabled", true)) return;
+        if (!getConfig().getBoolean("settings.tab.enabled", true)) { viewer.setPlayerListHeaderFooter("", ""); return; }
         String header = color(getConfig().getString("settings.tab.header", ""));
         String footer = color(getConfig().getString("settings.tab.footer", ""));
-        footer = footer.replace("%online%", String.valueOf(Bukkit.getOnlinePlayers().size()))
+        footer = footer.replace("%online%", String.valueOf(Bukkit.getOnlinePlayers().size() + onlineFakePlayers.size()))
+                .replace("%real%", String.valueOf(Bukkit.getOnlinePlayers().size()))
                 .replace("%max%", String.valueOf(Bukkit.getMaxPlayers()))
                 .replace("%fake%", String.valueOf(onlineFakePlayers.size()));
         viewer.setPlayerListHeaderFooter(header, footer);
@@ -241,21 +242,17 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
     }
 
     private void announceJoin(FakeData fake) {
-        if (getConfig().getBoolean("settings.simulated-join-leave.broadcast", true)) {
-            String message = getConfig().getString("settings.simulated-join-leave.join", "&a%player% joined.")
-                    .replace("%player%", fake.name());
-            broadcast(message);
-            discordNotice(message);
-        }
+        String message = getConfig().getString("settings.simulated-join-leave.join", "&e%player% joined the game")
+                .replace("%player%", fake.name());
+        if (getConfig().getBoolean("settings.simulated-join-leave.broadcast", true)) broadcast(message);
+        if (getConfig().getBoolean("settings.simulated-join-leave.discord-notifications", true)) discordNotice(message);
     }
 
     private void announceLeave(FakeData fake) {
-        if (getConfig().getBoolean("settings.simulated-join-leave.broadcast", true)) {
-            String message = getConfig().getString("settings.simulated-join-leave.leave", "&c%player% left.")
-                    .replace("%player%", fake.name());
-            broadcast(message);
-            discordNotice(message);
-        }
+        String message = getConfig().getString("settings.simulated-join-leave.leave", "&e%player% left the game")
+                .replace("%player%", fake.name());
+        if (getConfig().getBoolean("settings.simulated-join-leave.broadcast", true)) broadcast(message);
+        if (getConfig().getBoolean("settings.simulated-join-leave.discord-notifications", true)) discordNotice(message);
     }
 
     private void startTasks() {
