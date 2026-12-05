@@ -30,7 +30,7 @@ public final class PacketEventsBridge {
     private final java.util.Set<String> intentionalRemovals = ConcurrentHashMap.newKeySet();
     public PacketEventsBridge(ShadowXFP plugin) {
         this.plugin = plugin;
-        PacketEvents.getAPI().getEventManager().registerListener(new PacketListenerAbstract(PacketListenerPriority.HIGHEST) {
+        PacketEvents.getAPI().getEventManager().registerListener(new PacketListenerAbstract(PacketListenerPriority.MONITOR) {
             @Override public void onPacketSend(PacketSendEvent event) {
                 try {
                     if (event.getPacketType() == com.github.retrooper.packetevents.protocol.packettype.PacketType.Play.Server.PLAYER_INFO_REMOVE) {
@@ -50,7 +50,7 @@ public final class PacketEventsBridge {
                         }
                         if(changed){ packet.setEntries(packet.getEntries()); packet.write(); }
                     }
-                } catch(Throwable ex){ plugin.getLogger().fine("TAB packet guard: "+ex.getMessage()); }
+                } catch(Throwable ex){ plugin.getLogger().warning("TAB packet guard failed for "+event.getPacketType()+": "+ex.getClass().getSimpleName()+": "+ex.getMessage()); }
             }
         });
     }
