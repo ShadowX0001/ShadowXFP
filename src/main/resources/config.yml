@@ -29,7 +29,13 @@ settings:
     discord-channel-id: ""
     discord-embed:
       enabled: true
+      # DiscordSRV-style join/leave embed. Bot name/avatar stay as the sender;
+      # the fake player's skin head is shown as the embed author icon.
       avatar-url: "https://mc-heads.net/avatar/%player%/64"
+      join-message: "%player% joined the server"
+      leave-message: "%player% left the server"
+      join-color: "#00ff00"
+      leave-color: "#ff0000"
     discord-webhook:
       enabled: true
       fallback-to-bot-message: true
