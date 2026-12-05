@@ -414,45 +414,31 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
             }
 
             String eventKey = discordGameChannel.equalsIgnoreCase("leave") ? "leave" : "join";
-            String fallbackText = ChatColor.stripColor(color(message));
-            String embedText = getConfig().getString(
+            String eventText = getConfig().getString(
                     "settings.simulated-join-leave.discord-embed." + eventKey + "-message",
                     eventKey.equals("leave") ? "%player% left the server" : "%player% joined the server")
                     .replace("%player%", fake.name());
-            String playerAvatar = getConfig().getString(
-                    "settings.simulated-join-leave.discord-embed.avatar-url",
-                    "https://mc-heads.net/avatar/%player%/64").replace("%player%", fake.name());
+            if (eventText == null || eventText.isBlank()) {
+                eventText = ChatColor.stripColor(color(message));
+            }
 
-            Class<?> textChannelClass = Class.forName("net.dv8tion.jda.api.entities.TextChannel", true, discordSrv.getClass().getClassLoader());
-            Class<?> messageEmbedClass = Class.forName("net.dv8tion.jda.api.entities.MessageEmbed", true, discordSrv.getClass().getClassLoader());
-            Class<?> webhookUtil = Class.forName("github.scarsz.discordsrv.util.WebhookUtil", true,
-                    discordSrv.getClass().getClassLoader());
+            // DiscordSRV owns/shades its JDA classes. Avoid constructing EmbedBuilder
+            // from a different classloader; deliver through DiscordSRV's WebhookUtil.
+            ClassLoader discordLoader = discordSrv.getClass().getClassLoader();
+            Class<?> textChannelClass = Class.forName(
+                    "net.dv8tion.jda.api.entities.TextChannel", true, discordLoader);
+            Class<?> messageEmbedClass = Class.forName(
+                    "net.dv8tion.jda.api.entities.MessageEmbed", true, discordLoader);
+            Class<?> webhookUtil = Class.forName(
+                    "github.scarsz.discordsrv.util.WebhookUtil", true, discordLoader);
             Method deliver = webhookUtil.getMethod("deliverMessage", textChannelClass,
                     String.class, String.class, String.class, messageEmbedClass);
 
             Object selfUser = jda.getClass().getMethod("getSelfUser").invoke(jda);
             String botName = String.valueOf(selfUser.getClass().getMethod("getName").invoke(selfUser));
             String botAvatar = String.valueOf(selfUser.getClass().getMethod("getEffectiveAvatarUrl").invoke(selfUser));
-
-            if (getConfig().getBoolean("settings.simulated-join-leave.discord-embed.enabled", true)) {
-                Class<?> embedBuilderClass = Class.forName("net.dv8tion.jda.api.EmbedBuilder", true, jdaLoader);
-                Object builder = embedBuilderClass.getConstructor().newInstance();
-                String colorPath = "settings.simulated-join-leave.discord-embed." + eventKey + "-color";
-                String colorValue = getConfig().getString(colorPath,
-                        eventKey.equals("leave") ? "#ff0000" : "#00ff00");
-                java.awt.Color embedColor = java.awt.Color.decode(colorValue);
-                embedBuilderClass.getMethod("setColor", java.awt.Color.class).invoke(builder, embedColor);
-                embedBuilderClass.getMethod("setAuthor", String.class, String.class, String.class)
-                        .invoke(builder, embedText, null, playerAvatar);
-                Object embed = embedBuilderClass.getMethod("build").invoke(builder);
-                // Match DiscordSRV's normal join/leave style: bot identity + colored embed,
-                // with the player's skin head shown as the embed author icon.
-                deliver.invoke(null, channel, botName, playerAvatar, "", embed);
-            } else {
-                deliver.invoke(null, channel, botName, botAvatar,
-                        embedText.isBlank() ? fallbackText : embedText, null);
-            }
-            getLogger().info("DiscordSRV " + eventKey + " embed delivered for virtual player: " + fake.name());
+            deliver.invoke(null, channel, botName, botAvatar, eventText, null);
+            getLogger().info("DiscordSRV " + eventKey + " notification delivered for virtual player: " + fake.name());
         } catch (Throwable ex) {
             Throwable cause = ex instanceof java.lang.reflect.InvocationTargetException invocation
                     && invocation.getCause() != null ? invocation.getCause() : ex;
