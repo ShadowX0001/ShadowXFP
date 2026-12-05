@@ -27,6 +27,9 @@ settings:
     discord-notifications: true
     # Leave empty to use DiscordSRV Channels mapping: join, leave, then global fallback.
     discord-channel-id: ""
+    discord-embed:
+      enabled: true
+      avatar-url: "https://mc-heads.net/avatar/%player%/64"
   tpa:
     enabled: true
     commands: [tpa, tpahere, call]

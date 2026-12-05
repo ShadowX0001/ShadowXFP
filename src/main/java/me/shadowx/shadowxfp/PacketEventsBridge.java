@@ -1,6 +1,8 @@
 package me.shadowx.shadowxfp;
-
 import com.github.retrooper.packetevents.PacketEvents;
+import com.github.retrooper.packetevents.event.PacketListenerAbstract;
+import com.github.retrooper.packetevents.event.PacketListenerPriority;
+import com.github.retrooper.packetevents.event.PacketSendEvent;
 import com.github.retrooper.packetevents.protocol.color.Color;
 import com.github.retrooper.packetevents.protocol.player.GameMode;
 import com.github.retrooper.packetevents.protocol.player.UserProfile;
@@ -13,92 +15,104 @@ import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerPl
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerPlayerInfoUpdate;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerWaypoint;
 import net.kyori.adventure.text.serializer.legacy.LegacyComponentSerializer;
-import org.bukkit.ChatColor;
 import org.bukkit.configuration.file.FileConfiguration;
 import org.bukkit.entity.Player;
-
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ThreadLocalRandom;
 
 public final class PacketEventsBridge {
     private final ShadowXFP plugin;
-    private final java.util.Set<String> trackedWaypoints = java.util.concurrent.ConcurrentHashMap.newKeySet();
-
+    private final java.util.Set<String> trackedWaypoints = ConcurrentHashMap.newKeySet();
+    private final java.util.Set<String> intentionalRemovals = ConcurrentHashMap.newKeySet();
     public PacketEventsBridge(ShadowXFP plugin) {
         this.plugin = plugin;
-    }
-
-    public void sendTabAdd(Player viewer, String name, UUID uuid) {
-        if (!viewer.isOnline()) return;
-        try {
-            UserProfile profile = new UserProfile(uuid, name);
-            FileConfiguration config = plugin.getConfig();
-            String skinValue = config.getString("skins." + name + ".value", "");
-            String skinSignature = config.getString("skins." + name + ".signature", "");
-            if (config.getBoolean("skins.enabled", true) && skinValue != null && !skinValue.isBlank()) {
+        PacketEvents.getAPI().getEventManager().registerListener(new PacketListenerAbstract(PacketListenerPriority.MONITOR) {
+            @Override public void onPacketSend(PacketSendEvent event) {
                 try {
-                    Class<?> propertyClass = Class.forName("com.github.retrooper.packetevents.protocol.player.TextureProperty");
-                    Object property = propertyClass.getConstructor(String.class, String.class, String.class)
-                            .newInstance("textures", skinValue, skinSignature);
-                    @SuppressWarnings("unchecked")
-                    List<Object> properties = (List<Object>) (List<?>) profile.getTextureProperties();
-                    properties.add(property);
-                } catch (ReflectiveOperationException ex) {
-                    plugin.getLogger().warning("Could not apply configured skin for " + name + ": " + ex.getMessage());
-                }
+                    if (event.getPacketType() == com.github.retrooper.packetevents.protocol.packettype.PacketType.Play.Server.PLAYER_INFO_REMOVE) {
+                        WrapperPlayServerPlayerInfoRemove packet = new WrapperPlayServerPlayerInfoRemove(event);
+                        List<UUID> original = packet.getProfileIds();
+                        List<UUID> kept = original.stream().filter(id -> !plugin.isVirtualUuid(id)
+                                || intentionalRemovals.contains(event.getUser().getUUID()+":"+id)).toList();
+                        if (kept.size()!=original.size()) {
+                            if (kept.isEmpty()) event.setCancelled(true);
+                            else { packet.setProfileIds(kept); event.markForReEncode(true); }
+                        }
+                    } else if (event.getPacketType() == com.github.retrooper.packetevents.protocol.packettype.PacketType.Play.Server.PLAYER_INFO_UPDATE) {
+                        WrapperPlayServerPlayerInfoUpdate packet = new WrapperPlayServerPlayerInfoUpdate(event);
+                        boolean changed=false;
+                        for (WrapperPlayServerPlayerInfoUpdate.PlayerInfo entry:packet.getEntries()) {
+                            if (plugin.isVirtualUuid(entry.getProfileId()) && !entry.isListed()) { entry.setListed(true); changed=true; }
+                        }
+                        if(changed){ packet.setEntries(packet.getEntries()); event.markForReEncode(true); }
+                    }
+                } catch(Throwable ex){ plugin.getLogger().fine("TAB packet guard: "+ex.getMessage()); }
             }
-            String displayName = plugin.getTabDisplayName(name);
-            WrapperPlayServerPlayerInfoUpdate.PlayerInfo info =
-                    new WrapperPlayServerPlayerInfoUpdate.PlayerInfo(profile, true,
-                            java.util.concurrent.ThreadLocalRandom.current().nextInt(
-                                    Math.max(0, config.getInt("settings.tab.ping-min", 25)),
-                                    Math.max(Math.max(0, config.getInt("settings.tab.ping-min", 25)) + 1,
-                                            config.getInt("settings.tab.ping-max", 190) + 1)), GameMode.SURVIVAL,
-                            LegacyComponentSerializer.legacySection().deserialize(displayName), null);
-            WrapperPlayServerPlayerInfoUpdate packet = new WrapperPlayServerPlayerInfoUpdate(
-                    EnumSet.of(
-                            WrapperPlayServerPlayerInfoUpdate.Action.ADD_PLAYER,
-                            WrapperPlayServerPlayerInfoUpdate.Action.UPDATE_LISTED,
-                            WrapperPlayServerPlayerInfoUpdate.Action.UPDATE_LATENCY,
-                            WrapperPlayServerPlayerInfoUpdate.Action.UPDATE_DISPLAY_NAME
-                    ), info);
-            PacketEvents.getAPI().getPlayerManager().sendPacket(viewer, packet);
-        } catch (Throwable ex) {
-            plugin.getLogger().warning("TAB profile send failed for " + name + ": " + ex.getMessage());
-        }
+        });
     }
-
-    public void sendWaypoint(Player viewer, String name, UUID uuid, boolean track) {
-        if (!viewer.isOnline()) return;
-        FileConfiguration config = plugin.getConfig();
-        if (track && !config.getBoolean("settings.locator.enabled", false)) return;
-        String path = "locator." + name;
-        if (!config.contains(path + ".x") || !config.contains(path + ".y") || !config.contains(path + ".z")) return;
-        try {
-            TrackedWaypoint waypoint = new TrackedWaypoint(Either.createRight("shadowxfp:" + name.toLowerCase(java.util.Locale.ROOT)),
-                    new WaypointIcon(WaypointIcon.ICON_STYLE_DEFAULT, new Color(0, 170, 255)),
-                    new Vec3iWaypointInfo(new Vector3i(config.getInt(path + ".x"),
-                            config.getInt(path + ".y"), config.getInt(path + ".z"))));
-            WrapperPlayServerWaypoint.Operation operation = track
-                    ? (trackedWaypoints.add(viewer.getUniqueId() + ":" + name.toLowerCase(java.util.Locale.ROOT))
-                        ? WrapperPlayServerWaypoint.Operation.TRACK : WrapperPlayServerWaypoint.Operation.UPDATE)
-                    : WrapperPlayServerWaypoint.Operation.UNTRACK;
-            if (!track) trackedWaypoints.remove(viewer.getUniqueId() + ":" + name.toLowerCase(java.util.Locale.ROOT));
-            PacketEvents.getAPI().getPlayerManager().sendPacket(viewer,
-                    new WrapperPlayServerWaypoint(operation, waypoint));
-        } catch (Throwable ex) {
-            plugin.getLogger().warning("Locator marker update failed for " + name + ": " + ex.getMessage());
-        }
+    public void sendTabAdd(Player viewer,String name,UUID uuid){
+        if(!viewer.isOnline())return;
+        try{
+            UserProfile profile=new UserProfile(uuid,name);
+            FileConfiguration c=plugin.getConfig();
+            String value=c.getString("skins."+name+".value","");
+            String signature=c.getString("skins."+name+".signature","");
+            if(c.getBoolean("skins.enabled",true)&&value!=null&&!value.isBlank()){
+                try{
+                    Class<?> type=Class.forName("com.github.retrooper.packetevents.protocol.player.TextureProperty");
+                    Object property=type.getConstructor(String.class,String.class,String.class).newInstance("textures",value,signature);
+                    @SuppressWarnings("unchecked") List<Object> props=(List<Object>)(List<?>)profile.getTextureProperties();
+                    props.add(property);
+                }catch(ReflectiveOperationException ex){plugin.getLogger().warning("Skin property failed for "+name+": "+ex.getMessage());}
+            }
+            int min=Math.max(0,c.getInt("settings.tab.ping-min",25)),max=Math.max(min,c.getInt("settings.tab.ping-max",190));
+            int ping=ThreadLocalRandom.current().nextInt(min,max+1);
+            var info=new WrapperPlayServerPlayerInfoUpdate.PlayerInfo(profile,true,ping,GameMode.SURVIVAL,
+                    LegacyComponentSerializer.legacySection().deserialize(plugin.getTabDisplayName(name)),null,0,true);
+            var packet=new WrapperPlayServerPlayerInfoUpdate(EnumSet.of(
+                    WrapperPlayServerPlayerInfoUpdate.Action.ADD_PLAYER,WrapperPlayServerPlayerInfoUpdate.Action.UPDATE_LISTED,
+                    WrapperPlayServerPlayerInfoUpdate.Action.UPDATE_LATENCY,WrapperPlayServerPlayerInfoUpdate.Action.UPDATE_DISPLAY_NAME),info);
+            PacketEvents.getAPI().getPlayerManager().sendPacket(viewer,packet);
+        }catch(Throwable ex){plugin.getLogger().warning("TAB profile send failed for "+name+": "+ex.getMessage());}
     }
-
-    public void sendTabRemove(Player viewer, UUID uuid) {
-        if (!viewer.isOnline()) return;
-        try {
-            PacketEvents.getAPI().getPlayerManager().sendPacket(viewer,
-                    new WrapperPlayServerPlayerInfoRemove(uuid));
-        } catch (Throwable ex) {
-            plugin.getLogger().fine("TAB profile remove failed: " + ex.getMessage());
+    private TrackedWaypoint waypoint(FileConfiguration c,String path,String name){
+        return new TrackedWaypoint(Either.createRight("shadowxfp:"+name.toLowerCase(Locale.ROOT)),
+                new WaypointIcon(WaypointIcon.ICON_STYLE_DEFAULT,new Color(0,170,255)),
+                new Vec3iWaypointInfo(new Vector3i(c.getInt(path+".x"),c.getInt(path+".y"),c.getInt(path+".z"))));
+    }
+    public void sendWaypoint(Player viewer,String name,UUID uuid,boolean track){
+        if(!viewer.isOnline())return;
+        FileConfiguration c=plugin.getConfig(); String path="locator."+name;
+        String key=viewer.getUniqueId()+":"+name.toLowerCase(Locale.ROOT);
+        if(!track){
+            if(trackedWaypoints.remove(key)&&c.contains(path+".x"))try{
+                PacketEvents.getAPI().getPlayerManager().sendPacket(viewer,new WrapperPlayServerWaypoint(
+                        WrapperPlayServerWaypoint.Operation.UNTRACK,waypoint(c,path,name)));
+            }catch(Throwable ignored){}
+            return;
         }
+        if(!c.getBoolean("settings.locator.enabled",true)||!c.contains(path+".x")||!c.contains(path+".y")||!c.contains(path+".z"))return;
+        String world=c.getString(path+".world","");
+        if(c.getBoolean("settings.locator.require-same-world",true)&&!world.isBlank()&&!viewer.getWorld().getName().equals(world)){
+            if(trackedWaypoints.remove(key))try{PacketEvents.getAPI().getPlayerManager().sendPacket(viewer,
+                    new WrapperPlayServerWaypoint(WrapperPlayServerWaypoint.Operation.UNTRACK,waypoint(c,path,name)));}catch(Throwable ignored){}
+            return;
+        }
+        try{
+            TrackedWaypoint w=waypoint(c,path,name);
+            var op=trackedWaypoints.add(key)?WrapperPlayServerWaypoint.Operation.TRACK:WrapperPlayServerWaypoint.Operation.UPDATE;
+            PacketEvents.getAPI().getPlayerManager().sendPacket(viewer,new WrapperPlayServerWaypoint(op,w));
+        }catch(Throwable ex){plugin.getLogger().warning("Locator update failed for "+name+": "+ex.getMessage());}
+    }
+    public void sendTabRemove(Player viewer,UUID uuid){
+        if(!viewer.isOnline())return;
+        String key=viewer.getUniqueId()+":"+uuid; intentionalRemovals.add(key);
+        try{PacketEvents.getAPI().getPlayerManager().sendPacket(viewer,new WrapperPlayServerPlayerInfoRemove(uuid));}
+        catch(Throwable ex){plugin.getLogger().fine("TAB remove failed: "+ex.getMessage());}
+        finally{intentionalRemovals.remove(key);}
     }
 }
