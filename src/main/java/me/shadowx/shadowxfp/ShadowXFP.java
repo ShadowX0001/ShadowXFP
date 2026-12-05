@@ -44,6 +44,7 @@ import java.util.stream.Collectors;
 public final class ShadowXFP extends JavaPlugin implements Listener {
     private final Map<String, FakeData> fakePlayers = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
     private final Map<UUID, Map<Integer, String>> openGuis = new HashMap<>();
+    private final Set<String> onlineFakePlayers = new TreeMap<>(String.CASE_INSENSITIVE_ORDER).keySet();
     private final Random random = new Random();
     private File statsFile;
     private YamlConfiguration stats;
@@ -96,6 +97,12 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
         if (getConfig().getBoolean("settings.persist-players", true)) for (String name : getConfig().getStringList("players")) {
             if (validName(name)) fakePlayers.put(name, new FakeData(name, uuidFor(name)));
         }
+        onlineFakePlayers.clear();
+        if (getConfig().getBoolean("settings.persist-online-state", true)) {
+            for (String name : getConfig().getStringList("online-players")) {
+                if (fakePlayers.containsKey(name)) onlineFakePlayers.add(name);
+            }
+        }
         for (FakeData fake : fakePlayers.values()) {
             String key = "players." + fake.name().toLowerCase(Locale.ROOT);
             if (!stats.contains(key + ".balance")) stats.set(key + ".balance", getConfig().getDouble("settings.economy.starting-balance", 100.0));
@@ -109,6 +116,7 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
     private void savePlayers() {
         if (getConfig().getBoolean("settings.persist-players", true)) getConfig().set("players", new ArrayList<>(fakePlayers.keySet()));
         else getConfig().set("players", null);
+        getConfig().set("online-players", new ArrayList<>(onlineFakePlayers));
         saveConfig();
         saveStats();
     }
@@ -130,6 +138,8 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
     private void raw(CommandSender sender, String text) { sender.sendMessage(prefix() + color(text)); }
     private void broadcast(String text) { Bukkit.broadcastMessage(color(text)); }
 
+    private boolean isFakeOnline(FakeData fake) { return onlineFakePlayers.contains(fake.name()); }
+
     private FakeData find(String name) {
         if (name == null) return null;
         return fakePlayers.get(name);
@@ -140,6 +150,7 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
             refreshTabHeader(viewer);
             if (packetEventsReady) {
                 for (FakeData fake : fakePlayers.values()) {
+                    if (!isFakeOnline(fake)) continue;
                     if (getConfig().getBoolean("settings.tab.enabled", true)) sendTabAdd(viewer, fake);
                     sendWaypoint(viewer, fake, true);
                 }
@@ -153,7 +164,7 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
         String footer = color(getConfig().getString("settings.tab.footer", ""));
         footer = footer.replace("%online%", String.valueOf(Bukkit.getOnlinePlayers().size()))
                 .replace("%max%", String.valueOf(Bukkit.getMaxPlayers()))
-                .replace("%fake%", String.valueOf(fakePlayers.size()));
+                .replace("%fake%", String.valueOf(onlineFakePlayers.size()));
         viewer.setPlayerListHeaderFooter(header, footer);
     }
 
@@ -310,6 +321,7 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
             refreshTabHeader(player);
             if (packetEventsReady) {
                 for (FakeData fake : fakePlayers.values()) {
+                    if (!isFakeOnline(fake)) continue;
                     if (getConfig().getBoolean("settings.tab.enabled", true)) sendTabAdd(player, fake);
                     sendWaypoint(player, fake, true);
                 }
@@ -321,11 +333,11 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
     public void onPing(PaperServerListPingEvent event) {
         if (!getConfig().getBoolean("settings.server-list.enabled", true)) return;
         if (getConfig().getBoolean("settings.server-list.include-count", true) && event.getNumPlayers() >= 0) {
-            event.setNumPlayers(event.getNumPlayers() + fakePlayers.size());
+            event.setNumPlayers(event.getNumPlayers() + onlineFakePlayers.size());
         }
         if (getConfig().getBoolean("settings.server-list.include-sample", true)) {
             for (FakeData fake : fakePlayers.values()) {
-                event.getListedPlayers().add(new PaperServerListPingEvent.ListedPlayerInfo(fake.name(), fake.uuid()));
+                if (isFakeOnline(fake)) event.getListedPlayers().add(new PaperServerListPingEvent.ListedPlayerInfo(fake.name(), fake.uuid()));
             }
         }
     }
@@ -338,7 +350,7 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
         List<String> commands = getConfig().getStringList("settings.tpa.commands");
         if (commands.stream().noneMatch(cmd -> cmd.equalsIgnoreCase(parts[0]))) return;
         FakeData target = find(parts[1]);
-        if (target == null) return;
+        if (target == null || !isFakeOnline(target)) return;
         event.setCancelled(true);
         if (getConfig().getBoolean("settings.tpa.notify-sender", true)) {
             String response = getConfig().getString("settings.tpa.response",
@@ -372,7 +384,8 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
         if (slots == null) return;
         String name = slots.get(event.getRawSlot());
         if (name != null) {
-            removeFake(player, name);
+            if (event.getClick().isRightClick()) removeFake(player, name);
+            else toggleFakeConnection(player, name);
             openGui(player);
         }
     }
@@ -388,7 +401,9 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
             ItemStack item = new ItemStack(Material.PLAYER_HEAD);
             ItemMeta meta = item.getItemMeta();
             meta.setDisplayName(color("&b" + fake.name()));
-            meta.setLore(List.of(color("&7UUID: &f" + fake.uuid()), color("&cClick to remove this virtual profile")));
+            String state = isFakeOnline(fake) ? "&aCONNECTED" : "&cDISCONNECTED";
+            meta.setLore(List.of(color("&7Status: " + state), color("&7UUID: &f" + fake.uuid()),
+                    color("&eLeft-click: connect / disconnect"), color("&cRight-click: remove profile")));
             item.setItemMeta(meta);
             inventory.setItem(slot, item);
             slots.put(slot, fake.name());
@@ -397,8 +412,10 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
         ItemStack info = new ItemStack(Material.BOOK);
         ItemMeta infoMeta = info.getItemMeta();
         infoMeta.setDisplayName(color("&bShadowXFP"));
-        infoMeta.setLore(List.of(color("&7Virtual profiles: &f" + fakePlayers.size()),
-                color("&7Use &f/shadowxfp create <name> &7to add one.")));
+        infoMeta.setLore(List.of(color("&7Profiles: &f" + fakePlayers.size()),
+                color("&7Connected: &a" + onlineFakePlayers.size()),
+                color("&7Use &f/shadowxfp create <name> &7to add one."),
+                color("&eLeft-click a head to toggle connection."), color("&cRight-click a head to remove it.")));
         info.setItemMeta(infoMeta);
         inventory.setItem(inventory.getSize() - 5, info);
         openGuis.put(player.getUniqueId(), slots);
@@ -408,6 +425,7 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
     private void removeFake(CommandSender sender, String name) {
         FakeData fake = find(name);
         if (fake == null) { msg(sender, "messages.not-found", "&cVirtual player not found."); return; }
+        boolean wasOnline = onlineFakePlayers.remove(fake.name());
         fakePlayers.remove(fake.name());
         for (Player viewer : Bukkit.getOnlinePlayers()) {
             sendWaypoint(viewer, fake, false);
@@ -418,7 +436,7 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
         getConfig().set("skins." + fake.name(), null);
         getConfig().set("locator." + fake.name(), null);
         savePlayers();
-        announceLeave(fake);
+        if (wasOnline) announceLeave(fake);
         raw(sender, getConfig().getString("messages.removed", "&aRemoved virtual player &f%player%&a.").replace("%player%", fake.name()));
     }
 
@@ -433,19 +451,50 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
         stats.set(key(fake) + ".playtime", 0L);
         savePlayers();
         applyDefaultRank(fake);
+        for (Player viewer : Bukkit.getOnlinePlayers()) refreshTabHeader(viewer);
+        raw(sender, getConfig().getString("messages.created", "&aCreated virtual player &f%player%&a.").replace("%player%", fake.name()));
+    }
+
+    private void toggleFakeConnection(CommandSender sender, String name) {
+        FakeData fake = find(name);
+        if (fake == null) { msg(sender, "messages.not-found", "&cVirtual player not found."); return; }
+        if (isFakeOnline(fake)) disconnectFake(sender, name);
+        else connectFake(sender, name);
+    }
+
+    private void connectFake(CommandSender sender, String name) {
+        FakeData fake = find(name);
+        if (fake == null) { msg(sender, "messages.not-found", "&cVirtual player not found."); return; }
+        if (isFakeOnline(fake)) { raw(sender, "&e" + fake.name() + " is already connected."); return; }
+        onlineFakePlayers.add(fake.name());
+        savePlayers();
         for (Player viewer : Bukkit.getOnlinePlayers()) {
-            if (getConfig().getBoolean("settings.tab.enabled", true)) sendTabAdd(viewer, fake);
+            if (packetEventsReady && getConfig().getBoolean("settings.tab.enabled", true)) sendTabAdd(viewer, fake);
             sendWaypoint(viewer, fake, true);
             refreshTabHeader(viewer);
         }
         announceJoin(fake);
-        raw(sender, getConfig().getString("messages.created", "&aCreated virtual player &f%player%&a.").replace("%player%", fake.name()));
+        raw(sender, "&aConnected virtual player &f" + fake.name() + "&a.");
+    }
+
+    private void disconnectFake(CommandSender sender, String name) {
+        FakeData fake = find(name);
+        if (fake == null) { msg(sender, "messages.not-found", "&cVirtual player not found."); return; }
+        if (!onlineFakePlayers.remove(fake.name())) { raw(sender, "&e" + fake.name() + " is already disconnected."); return; }
+        savePlayers();
+        for (Player viewer : Bukkit.getOnlinePlayers()) {
+            sendWaypoint(viewer, fake, false);
+            sendTabRemove(viewer, fake);
+            refreshTabHeader(viewer);
+        }
+        announceLeave(fake);
+        raw(sender, "&cDisconnected virtual player &f" + fake.name() + "&c.");
     }
 
     @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
         if (args.length == 0 || args[0].equalsIgnoreCase("help")) {
-            raw(sender, "&bCommands: &fcreate <name>, remove <name>, join <name>, leave <name>, list, chat <name> <message>, gui, stats <name>, balance <name>, deposit <name> <amount>, setbalance <name> <amount>, top [balance|advancements|playtime], advancement <name> <id>, skin <name> <texture-value> [signature], locator <name> <x> <y> <z>, unlocator <name>, reload, info");
+            raw(sender, "&bCommands: &fcreate <name>, connect <name>, disconnect <name>, remove <name>, list, chat <name> <message>, gui, stats <name>, balance <name>, deposit <name> <amount>, setbalance <name> <amount>, top [balance|advancements|playtime], advancement <name> <id>, skin <name> <texture-value> [signature], locator <name> <x> <y> <z>, unlocator <name>, reload, info");
             return true;
         }
         if (!sender.hasPermission("shadowxfp.admin") && !args[0].equalsIgnoreCase("list")
@@ -454,12 +503,20 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
             return true;
         }
         switch (args[0].toLowerCase(Locale.ROOT)) {
-            case "create", "join" -> {
+            case "create" -> {
                 if (args.length < 2) { msg(sender, "messages.usage", "&7Use /shadowxfp create <name>"); return true; }
                 createFake(sender, args[1]);
             }
-            case "remove", "leave" -> {
-                if (args.length < 2) { msg(sender, "messages.usage", "&7Use /shadowxfp remove <name>"); return true; }
+            case "connect", "join" -> {
+                if (args.length < 2) { raw(sender, "&cUsage: /shadowxfp connect <name>"); return true; }
+                connectFake(sender, args[1]);
+            }
+            case "disconnect", "leave" -> {
+                if (args.length < 2) { raw(sender, "&cUsage: /shadowxfp disconnect <name>"); return true; }
+                disconnectFake(sender, args[1]);
+            }
+            case "remove" -> {
+                if (args.length < 2) { raw(sender, "&cUsage: /shadowxfp remove <name>"); return true; }
                 removeFake(sender, args[1]);
             }
             case "list" -> {
@@ -583,6 +640,7 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
                 raw(sender, "&bShadowXFP &7v" + getDescription().getVersion());
                 raw(sender, "&7Virtual profiles: &f" + fakePlayers.size());
                 raw(sender, "&7PacketEvents TAB: " + (packetEventsReady ? "&aenabled" : "&cnot installed"));
+                raw(sender, "&7Connected virtual profiles: &f" + onlineFakePlayers.size());
                 raw(sender, "&7Virtual records are not Bukkit Player entities and cannot physically move or teleport.");
             }
             default -> raw(sender, "&cUnknown subcommand. Use /shadowxfp help");
@@ -592,8 +650,8 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
 
     @Override
     public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
-        if (args.length == 1) return partial(List.of("help", "create", "remove", "join", "leave", "list", "chat", "gui", "stats", "balance", "deposit", "setbalance", "top", "advancement", "skin", "locator", "unlocator", "reload", "info"), args[0]);
-        if (args.length == 2 && Set.of("remove", "leave", "chat", "stats", "balance", "deposit", "setbalance", "advancement", "skin", "locator", "unlocator").contains(args[0].toLowerCase(Locale.ROOT)))
+        if (args.length == 1) return partial(List.of("help", "create", "connect", "disconnect", "remove", "join", "leave", "list", "chat", "gui", "stats", "balance", "deposit", "setbalance", "top", "advancement", "skin", "locator", "unlocator", "reload", "info"), args[0]);
+        if (args.length == 2 && Set.of("connect", "disconnect", "remove", "join", "leave", "chat", "stats", "balance", "deposit", "setbalance", "advancement", "skin", "locator", "unlocator").contains(args[0].toLowerCase(Locale.ROOT)))
             return partial(new ArrayList<>(fakePlayers.keySet()), args[1]);
         return Collections.emptyList();
     }
