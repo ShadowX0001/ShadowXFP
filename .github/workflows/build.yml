@@ -23,7 +23,7 @@ jobs:
       - name: Upload plugin JAR
         uses: actions/upload-artifact@v4
         with:
-          name: ShadowXFP-1.0.6
-          path: target/ShadowXFP-1.0.6.jar
+          name: ShadowXFP-1.0.7
+          path: target/ShadowXFP-1.0.7.jar
           if-no-files-found: error
           retention-days: 30
