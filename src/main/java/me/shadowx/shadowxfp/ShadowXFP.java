@@ -447,7 +447,7 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
                 Object embed = embedBuilderClass.getMethod("build").invoke(builder);
                 // Match DiscordSRV's normal join/leave style: bot identity + colored embed,
                 // with the player's skin head shown as the embed author icon.
-                deliver.invoke(null, channel, botName, botAvatar, "", embed);
+                deliver.invoke(null, channel, botName, playerAvatar, "", embed);
             } else {
                 deliver.invoke(null, channel, botName, botAvatar,
                         embedText.isBlank() ? fallbackText : embedText, null);
