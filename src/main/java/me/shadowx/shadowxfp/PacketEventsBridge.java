@@ -51,7 +51,10 @@ public final class PacketEventsBridge {
                     config.getString("settings.tab.display-name", "&b%player%").replace("%player%", name));
             WrapperPlayServerPlayerInfoUpdate.PlayerInfo info =
                     new WrapperPlayServerPlayerInfoUpdate.PlayerInfo(profile, true,
-                            config.getInt("settings.tab.display-ping", 42), GameMode.SURVIVAL,
+                            java.util.concurrent.ThreadLocalRandom.current().nextInt(
+                                    Math.max(0, config.getInt("settings.tab.ping-min", 25)),
+                                    Math.max(Math.max(0, config.getInt("settings.tab.ping-min", 25)) + 1,
+                                            config.getInt("settings.tab.ping-max", 190) + 1)), GameMode.SURVIVAL,
                             LegacyComponentSerializer.legacySection().deserialize(displayName), null);
             WrapperPlayServerPlayerInfoUpdate packet = new WrapperPlayServerPlayerInfoUpdate(
                     EnumSet.of(
@@ -73,7 +76,7 @@ public final class PacketEventsBridge {
         String path = "locator." + name;
         if (!config.contains(path + ".x") || !config.contains(path + ".y") || !config.contains(path + ".z")) return;
         try {
-            TrackedWaypoint waypoint = new TrackedWaypoint(Either.createLeft(uuid),
+            TrackedWaypoint waypoint = new TrackedWaypoint(Either.createRight("shadowxfp:" + name.toLowerCase(java.util.Locale.ROOT)),
                     new WaypointIcon(WaypointIcon.ICON_STYLE_DEFAULT, new Color(0, 170, 255)),
                     new Vec3iWaypointInfo(new Vector3i(config.getInt(path + ".x"),
                             config.getInt(path + ".y"), config.getInt(path + ".z"))));
