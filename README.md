@@ -24,8 +24,10 @@ Paper 26.x virtual fake-player system. It creates client-side virtual profiles a
 - YAML settings for feature toggles, messages, activity intervals/chances, rank, ping, skin, locator and Discord channel.
 
 ## Commands
-- /shadowxfp create <name> / join <name>
-- /shadowxfp remove <name> / leave <name>
+- /shadowxfp create <name> — create a saved profile (starts disconnected)
+- /shadowxfp connect <name> or join <name> — show the profile in TAB and simulate join
+- /shadowxfp disconnect <name> or leave <name> — hide it from TAB but keep the profile
+- /shadowxfp remove <name> — permanently delete the profile
 - /shadowxfp list
 - /shadowxfp chat <name> <message>
 - /shadowxfp gui
@@ -46,4 +48,4 @@ Permission: shadowxfp.admin (default op).
 Virtual profiles are not Bukkit Player objects. They cannot physically move, interact, own real inventories, or be teleported. TPA is a simulated success response. Economy and advancement activity are ShadowXFP virtual statistics, not real Vault balances or genuine player advancement progress. Locator markers are fixed coordinates set by an admin, not live tracking of a moving entity.
 
 ## Build
-The GitHub Actions workflow uses Temurin JDK 25 and Maven: mvn -B -U clean verify. The JAR is uploaded as the ShadowXFP-1.0.0 workflow artifact.
+The GitHub Actions workflow uses Temurin JDK 25 and Maven: mvn -B -U clean verify.
