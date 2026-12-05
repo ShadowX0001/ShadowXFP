@@ -7,6 +7,8 @@ settings:
     header: "&8&m---------------- &b&lShadowXFP &8&m----------------"
     footer: "&7Players: &a%online%&7/&f%max% &8| &7Real: &f%real% &8| &bVirtual: &f%fake%"
     display-ping: 42
+    ping-min: 25
+    ping-max: 190
     display-name: "&b%player%"
   server-list:
     enabled: true
@@ -50,6 +52,7 @@ settings:
     enabled: true
   locator:
     enabled: true
+    # Fixed client-side waypoint. The command stores coordinates and world for reference.
   gui:
     title: "&8ShadowXFP &7» &bVirtual Players"
     rows: 6
