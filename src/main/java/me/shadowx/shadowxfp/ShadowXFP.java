@@ -377,21 +377,42 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
                     "settings.simulated-join-leave.discord-webhook.enabled", true);
             boolean delivered = false;
             if (webhookEnabled) {
-                Class<?> webhookUtil = Class.forName("github.scarsz.discordsrv.util.WebhookUtil", true, loader);
-                for (Method method : webhookUtil.getMethods()) {
-                    Class<?>[] p = method.getParameterTypes();
-                    if (!method.getName().equals("deliverMessage") || p.length != 5
-                            || !p[0].isInstance(channel) || p[1] != String.class
-                            || p[2] != String.class || p[3] != String.class
-                            || !p[4].getSimpleName().equals("MessageEmbed")) continue;
-                    method.invoke(null, channel, fake.name(), avatar, clean, null);
-                    delivered = true;
-                    break;
+                try {
+                    Class<?> webhookUtil = Class.forName("github.scarsz.discordsrv.util.WebhookUtil", true, loader);
+                    for (Method method : webhookUtil.getMethods()) {
+                        Class<?>[] p = method.getParameterTypes();
+                        if (!method.getName().equals("deliverMessage") || p.length != 5
+                                || !p[0].isInstance(channel) || p[1] != String.class
+                                || p[2] != String.class || p[3] != String.class
+                                || !p[4].getSimpleName().equals("MessageEmbed")) continue;
+                        method.invoke(null, channel, fake.name(), avatar, clean, null);
+                        delivered = true;
+                        break;
+                    }
+                    if (!delivered) throw new NoSuchMethodException(
+                            "DiscordSRV WebhookUtil.deliverMessage(TextChannel,String,String,String,MessageEmbed) not found");
+                    getLogger().info("DiscordSRV player-style webhook dispatched for virtual " + discordGameChannel
+                            + ": " + fake.name());
+                } catch (Throwable webhookFailure) {
+                    if (!getConfig().getBoolean(
+                            "settings.simulated-join-leave.discord-webhook.fallback-to-bot-message", true)) {
+                        throw webhookFailure;
+                    }
+                    getLogger().warning("DiscordSRV webhook delivery unavailable for " + fake.name()
+                            + "; falling back to a normal DiscordSRV text message: " + webhookFailure.getMessage());
+                    Class<?> discordUtil = Class.forName("github.scarsz.discordsrv.util.DiscordUtil", true, loader);
+                    for (Method method : discordUtil.getMethods()) {
+                        Class<?>[] p = method.getParameterTypes();
+                        if (method.getName().equals("sendMessage") && p.length == 2
+                                && p[0].isInstance(channel) && p[1] == String.class) {
+                            method.invoke(null, channel, clean);
+                            delivered = true;
+                            break;
+                        }
+                    }
+                    if (!delivered) throw new NoSuchMethodException(
+                            "DiscordSRV DiscordUtil.sendMessage(TextChannel,String) not found");
                 }
-                if (!delivered) throw new NoSuchMethodException(
-                        "DiscordSRV WebhookUtil.deliverMessage(TextChannel,String,String,String,MessageEmbed) not found");
-                getLogger().info("DiscordSRV webhook message dispatched for virtual " + discordGameChannel
-                        + ": " + fake.name());
             } else {
                 // Explicit opt-out of player webhook identity: use DiscordSRV's own text sender.
                 Class<?> discordUtil = Class.forName("github.scarsz.discordsrv.util.DiscordUtil", true, loader);
