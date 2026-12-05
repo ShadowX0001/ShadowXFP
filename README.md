@@ -49,5 +49,10 @@ Permission: shadowxfp.admin (default op).
 ## Important behavior
 Virtual profiles are not Bukkit Player objects. They cannot physically move, interact, own real inventories, or be teleported. TPA is a simulated success response. Economy and advancement activity are ShadowXFP virtual statistics, not real Vault balances or genuine player advancement progress. Locator markers are fixed coordinates set by an admin, not live tracking of a moving entity.
 
+## 1.1.5 integration notes
+
+- Fake TAB rows use a native Paper player-info packet bridge; PacketEvents remains responsible for locator waypoint packets.
+- DiscordSRV virtual join/leave notifications use DiscordSRV WebhookUtil so the message displays the fake player's name and skin avatar rather than the bot's plain-text identity.
+
 ## Build
 The GitHub Actions workflow uses Temurin JDK 25 and Maven: mvn -B -U clean verify.
