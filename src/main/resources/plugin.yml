@@ -4,7 +4,7 @@ main: me.shadowx.shadowxfp.ShadowXFP
 api-version: '26.2'
 author: ShadowX
 description: Virtual fake-player system with TAB profiles, activity, economy and integrations
-softdepend: [packetevents, LuckPerms, DiscordSRV, PlaceholderAPI]
+softdepend: [TAB, packetevents, LuckPerms, DiscordSRV, PlaceholderAPI]
 commands:
   shadowxfp:
     description: Manage ShadowXFP virtual players
