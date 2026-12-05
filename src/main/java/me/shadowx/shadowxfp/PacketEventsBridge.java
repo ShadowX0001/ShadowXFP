@@ -76,7 +76,7 @@ public final class PacketEventsBridge {
             var packet=new WrapperPlayServerPlayerInfoUpdate(EnumSet.of(
                     WrapperPlayServerPlayerInfoUpdate.Action.ADD_PLAYER,WrapperPlayServerPlayerInfoUpdate.Action.UPDATE_LISTED,
                     WrapperPlayServerPlayerInfoUpdate.Action.UPDATE_LATENCY,WrapperPlayServerPlayerInfoUpdate.Action.UPDATE_DISPLAY_NAME),info);
-            PacketEvents.getAPI().getProtocolManager().sendPacket(viewer,packet);
+            PacketEvents.getAPI().getPlayerManager().sendPacket(viewer,packet);
         }catch(Throwable ex){plugin.getLogger().warning("TAB profile send failed for "+name+": "+ex.getMessage());}
     }
     private TrackedWaypoint waypoint(FileConfiguration c,String path,String name){
@@ -90,7 +90,7 @@ public final class PacketEventsBridge {
         String key=viewer.getUniqueId()+":"+name.toLowerCase(Locale.ROOT);
         if(!track){
             if(trackedWaypoints.remove(key)&&c.contains(path+".x"))try{
-                PacketEvents.getAPI().getProtocolManager().sendPacket(viewer,new WrapperPlayServerWaypoint(
+                PacketEvents.getAPI().getPlayerManager().sendPacket(viewer,new WrapperPlayServerWaypoint(
                         WrapperPlayServerWaypoint.Operation.UNTRACK,waypoint(c,path,name)));
             }catch(Throwable ignored){}
             return;
@@ -105,13 +105,13 @@ public final class PacketEventsBridge {
         try{
             TrackedWaypoint w=waypoint(c,path,name);
             var op=trackedWaypoints.add(key)?WrapperPlayServerWaypoint.Operation.TRACK:WrapperPlayServerWaypoint.Operation.UPDATE;
-            PacketEvents.getAPI().getProtocolManager().sendPacket(viewer,new WrapperPlayServerWaypoint(op,w));
+            PacketEvents.getAPI().getPlayerManager().sendPacket(viewer,new WrapperPlayServerWaypoint(op,w));
         }catch(Throwable ex){plugin.getLogger().warning("Locator update failed for "+name+": "+ex.getMessage());}
     }
     public void sendTabRemove(Player viewer,UUID uuid){
         if(!viewer.isOnline())return;
         String key=viewer.getUniqueId()+":"+uuid; intentionalRemovals.add(key);
-        try{PacketEvents.getAPI().getProtocolManager().sendPacket(viewer,new WrapperPlayServerPlayerInfoRemove(uuid));}
+        try{PacketEvents.getAPI().getPlayerManager().sendPacket(viewer,new WrapperPlayServerPlayerInfoRemove(uuid));}
         catch(Throwable ex){plugin.getLogger().fine("TAB remove failed: "+ex.getMessage());}
         finally{intentionalRemovals.remove(key);}
     }
