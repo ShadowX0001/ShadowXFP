@@ -291,6 +291,18 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
         String group = getConfig().getString("settings.default-group", "member");
         if (group == null || !group.matches("[A-Za-z0-9_-]+")) return;
         String command = "lp user " + fake.uuid() + " parent add " + group;
+        // The configured group may not exist on a fresh LuckPerms installation.
+        try {
+            Class<?> provider = Class.forName("net.luckperms.api.LuckPermsProvider");
+            Object api = provider.getMethod("get").invoke(null);
+            Object manager = api.getClass().getMethod("getGroupManager").invoke(api);
+            Object existing = manager.getClass().getMethod("getGroup", String.class).invoke(manager, group);
+            if (existing == null) {
+                Bukkit.dispatchCommand(Bukkit.getConsoleSender(), "lp creategroup " + group);
+            }
+        } catch (Throwable ex) {
+            getLogger().warning("Could not check/create LuckPerms group '" + group + "': " + ex.getMessage());
+        }
         boolean dispatched = Bukkit.dispatchCommand(Bukkit.getConsoleSender(), command);
         if (!dispatched) {
             dispatched = Bukkit.dispatchCommand(Bukkit.getConsoleSender(),
@@ -328,7 +340,8 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
                 getLogger().fine("LuckPerms prefix lookup for " + playerName + " unavailable: " + ex.getMessage());
             }
         }
-        String configured = getConfig().getString("settings.tab.display-name", "&b%player%");
+        if (prefix.isBlank()) prefix = getConfig().getString("settings.default-rank-prefix", "&7[MEMBER] ");
+        String configured = getConfig().getString("settings.tab.display-name", "%prefix%&b%player%%suffix%");
         return color(configured.replace("%prefix%", prefix).replace("%suffix%", suffix).replace("%player%", playerName));
     }
 
