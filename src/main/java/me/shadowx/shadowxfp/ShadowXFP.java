@@ -344,6 +344,7 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
                 || !Bukkit.getPluginManager().isPluginEnabled("DiscordSRV")) return;
         try {
             Object discordSrv = Bukkit.getPluginManager().getPlugin("DiscordSRV");
+            ClassLoader loader = discordSrv.getClass().getClassLoader();
             Object channel = null;
             String channelId = getConfig().getString("settings.simulated-join-leave.discord-channel-id", "").trim();
             if (!channelId.isEmpty()) {
@@ -357,51 +358,27 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
                 if (channel == null) channel = discordSrv.getClass().getMethod("getMainTextChannel").invoke(discordSrv);
             }
             if (channel == null) {
-                getLogger().warning("DiscordSRV has no destination channel for '" + discordGameChannel + "'.");
+                getLogger().warning("DiscordSRV destination channel not found for '" + discordGameChannel
+                        + "' (also tried global/main). Check DiscordSRV Channels mapping.");
                 return;
             }
 
             String clean = ChatColor.stripColor(color(message));
-            ClassLoader loader = discordSrv.getClass().getClassLoader();
-            Class<?> builderType = Class.forName("net.dv8tion.jda.api.EmbedBuilder", true, loader);
-            Object builder = builderType.getConstructor().newInstance();
             String avatar = getConfig().getString(
                     "settings.simulated-join-leave.discord-embed.avatar-url",
                     "https://mc-heads.net/avatar/%player%/64")
                     .replace("%player%", fake.name()).replace("%uuid%", fake.uuid().toString());
-            builderType.getMethod("setAuthor", String.class, String.class, String.class)
-                    .invoke(builder, clean, null, avatar);
-            Object embed = builderType.getMethod("build").invoke(builder);
 
-            // DiscordSRV's webhook utility is what gives real join embeds their player-name
-            // webhook identity and skin avatar. Sending through JDA directly uses the bot identity.
-            boolean sent = false;
-            if (getConfig().getBoolean("settings.simulated-join-leave.discord-embed.enabled", true)) {
-                try {
-                    Class<?> webhookUtil = Class.forName(
-                            "github.scarsz.discordsrv.util.WebhookUtil", true, loader);
-                    org.bukkit.OfflinePlayer offline = Bukkit.getOfflinePlayer(fake.name());
-                    for (Method method : webhookUtil.getMethods()) {
-                        Class<?>[] types = method.getParameterTypes();
-                        if (!java.lang.reflect.Modifier.isStatic(method.getModifiers())
-                                || !method.getName().equals("deliverMessage") || types.length != 5
-                                || !types[0].isInstance(channel) || !types[1].isInstance(offline)
-                                || types[2] != String.class || types[3] != String.class
-                                || !java.util.Collection.class.isAssignableFrom(types[4])) continue;
-                        method.invoke(null, channel, offline, fake.name(), "", java.util.List.of(embed));
-                        sent = true;
-                        break;
-                    }
-                } catch (Throwable webhookError) {
-                    getLogger().warning("DiscordSRV webhook delivery unavailable: " + webhookError.getMessage());
-                }
-            }
-
-            // Fallback remains an embed; never silently downgrade to the old plain-text message.
-            if (!sent) {
+            boolean embedEnabled = getConfig().getBoolean(
+                    "settings.simulated-join-leave.discord-embed.enabled", true);
+            if (embedEnabled) {
+                Class<?> builderType = Class.forName("net.dv8tion.jda.api.EmbedBuilder", true, loader);
+                Object builder = builderType.getConstructor().newInstance();
+                builderType.getMethod("setAuthor", String.class, String.class, String.class)
+                        .invoke(builder, clean, null, avatar);
+                Object embed = builderType.getMethod("build").invoke(builder);
                 Class<?> embedType = Class.forName("net.dv8tion.jda.api.entities.MessageEmbed", true, loader);
-                Object embeds = java.lang.reflect.Array.newInstance(embedType, 1);
-                java.lang.reflect.Array.set(embeds, 0, embed);
+
                 Method sendEmbeds = null;
                 for (Method method : channel.getClass().getMethods()) {
                     if (!method.getName().equals("sendMessageEmbeds") || method.getParameterCount() != 1) continue;
@@ -412,13 +389,37 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
                         break;
                     }
                 }
-                if (sendEmbeds == null) throw new NoSuchMethodException("No compatible sendMessageEmbeds method");
-                Object payload = sendEmbeds.getParameterTypes()[0].isArray() ? embeds : java.util.List.of(embed);
+                if (sendEmbeds == null) throw new NoSuchMethodException("JDA sendMessageEmbeds API not found");
+                Object payload;
+                if (sendEmbeds.getParameterTypes()[0].isArray()) {
+                    Object array = java.lang.reflect.Array.newInstance(embedType, 1);
+                    java.lang.reflect.Array.set(array, 0, embed);
+                    payload = array;
+                } else {
+                    payload = java.util.List.of(embed);
+                }
                 Object action = sendEmbeds.invoke(channel, payload);
                 action.getClass().getMethod("queue").invoke(action);
+                getLogger().info("DiscordSRV embed queued for virtual " + discordGameChannel + ": " + fake.name());
+            } else {
+                Method sendMessage = null;
+                for (Method method : channel.getClass().getMethods()) {
+                    if (method.getName().equals("sendMessage") && method.getParameterCount() == 1
+                            && method.getParameterTypes()[0] == String.class) {
+                        sendMessage = method;
+                        break;
+                    }
+                }
+                if (sendMessage == null) throw new NoSuchMethodException("JDA sendMessage(String) API not found");
+                Object action = sendMessage.invoke(channel, clean);
+                action.getClass().getMethod("queue").invoke(action);
+                getLogger().info("DiscordSRV text notification queued for virtual " + discordGameChannel + ": " + fake.name());
             }
         } catch (Throwable ex) {
-            getLogger().warning("DiscordSRV rich join/leave notification failed: " + ex.getMessage());
+            Throwable cause = ex instanceof java.lang.reflect.InvocationTargetException invocation
+                    && invocation.getCause() != null ? invocation.getCause() : ex;
+            getLogger().warning("DiscordSRV virtual " + discordGameChannel + " notification failed: "
+                    + cause.getClass().getSimpleName() + ": " + cause.getMessage());
         }
     }
 
@@ -668,13 +669,15 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
             if (packetEventsReady && getConfig().getBoolean("settings.locator.enabled", true)) sendWaypoint(viewer, fake, true);
             refreshTabHeader(viewer);
         }
-        Bukkit.getScheduler().runTaskLater(this, () -> {
-            if (!isFakeOnline(fake) || !packetEventsReady) return;
-            for (Player viewer : Bukkit.getOnlinePlayers()) {
-                if (getConfig().getBoolean("settings.tab.enabled", true)) sendTabAdd(viewer, fake);
-                if (getConfig().getBoolean("settings.locator.enabled", true)) sendWaypoint(viewer, fake, true);
-            }
-        }, 10L);
+        for (long delay : new long[]{2L, 10L, 20L, 40L}) {
+            Bukkit.getScheduler().runTaskLater(this, () -> {
+                if (!isFakeOnline(fake) || !packetEventsReady) return;
+                for (Player viewer : Bukkit.getOnlinePlayers()) {
+                    if (getConfig().getBoolean("settings.tab.enabled", true)) sendTabAdd(viewer, fake);
+                    if (getConfig().getBoolean("settings.locator.enabled", true)) sendWaypoint(viewer, fake, true);
+                }
+            }, delay);
+        }
         announceJoin(fake);
         raw(sender, "&aConnected virtual player &f" + fake.name() + "&a.");
     }
