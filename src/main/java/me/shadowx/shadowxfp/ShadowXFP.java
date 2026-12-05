@@ -530,7 +530,7 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
     @Override
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
         if (args.length == 0 || args[0].equalsIgnoreCase("help")) {
-            raw(sender, "&bCommands: &fcreate <name>, connect <name>, disconnect <name>, connectall, disconnectall, remove <name>, list, chat <name> <message>, gui, stats <name>, balance <name>, deposit <name> <amount>, setbalance <name> <amount>, top [balance|advancements|playtime], advancement <name> <id>, skin <name> <texture-value> [signature], locator <name> <x> <y> <z>, unlocator <name>, reload, info");
+            raw(sender, "&bCommands: &fcreate <name>, connect <name>, disconnect <name>, connectall, disconnectall, remove <name>, list, chat <name> <message>, gui, stats <name>, balance <name>, deposit <name> <amount>, setbalance <name> <amount>, top [balance|advancements|playtime], advancement <name> <id>, skin <name> <texture-value> [signature], locator <name> [x y z], unlocator <name>, set <config.path> <value>, toggle <settings.path>, reload, info");
             return true;
         }
         if (!sender.hasPermission("shadowxfp.admin") && !args[0].equalsIgnoreCase("list")
@@ -645,14 +645,21 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
                 raw(sender, "&aSkin texture saved for &f" + fake.name() + "&a. Reconnect clients if it does not refresh.");
             }
             case "locator" -> {
-                if (args.length < 5) { raw(sender, "&cUsage: /shadowxfp locator <name> <x> <y> <z>"); return true; }
+                if (args.length != 2 && args.length < 5) { raw(sender, "&cUsage: /shadowxfp locator <name> [x y z]"); return true; }
                 FakeData fake = find(args[1]);
                 if (fake == null) { msg(sender, "messages.not-found", "&cNot found."); return true; }
                 try {
                     String path = "locator." + fake.name();
-                    getConfig().set(path + ".x", Integer.parseInt(args[2]));
-                    getConfig().set(path + ".y", Integer.parseInt(args[3]));
-                    getConfig().set(path + ".z", Integer.parseInt(args[4]));
+                    if (args.length == 2) {
+                        if (!(sender instanceof Player player)) { raw(sender, "&cConsole must provide coordinates: locator <name> <x> <y> <z>"); return true; }
+                        getConfig().set(path + ".x", player.getLocation().getBlockX());
+                        getConfig().set(path + ".y", player.getLocation().getBlockY());
+                        getConfig().set(path + ".z", player.getLocation().getBlockZ());
+                    } else {
+                        getConfig().set(path + ".x", Integer.parseInt(args[2]));
+                        getConfig().set(path + ".y", Integer.parseInt(args[3]));
+                        getConfig().set(path + ".z", Integer.parseInt(args[4]));
+                    }
                     saveConfig();
                     for (Player viewer : Bukkit.getOnlinePlayers()) sendWaypoint(viewer, fake, true);
                     raw(sender, "&aVirtual locator marker updated for &f" + fake.name());
@@ -666,6 +673,39 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
                 getConfig().set("locator." + fake.name(), null);
                 saveConfig();
                 raw(sender, "&aVirtual locator marker removed for &f" + fake.name());
+            }
+            case "set" -> {
+                if (args.length < 3) { raw(sender, "&cUsage: /shadowxfp set <config.path> <value>"); return true; }
+                String path = args[1];
+                if (!path.startsWith("settings.") && !path.startsWith("skins.") && !path.startsWith("locator.")) {
+                    raw(sender, "&cOnly settings.*, skins.* and locator.* paths can be changed."); return true;
+                }
+                String value = String.join(" ", Arrays.copyOfRange(args, 2, args.length));
+                Object parsed = value;
+                if (value.equalsIgnoreCase("true") || value.equalsIgnoreCase("false")) parsed = Boolean.parseBoolean(value);
+                else {
+                    try { parsed = Integer.parseInt(value); }
+                    catch (NumberFormatException ignored) {
+                        try { parsed = Double.parseDouble(value); } catch (NumberFormatException ignoredAgain) { }
+                    }
+                }
+                getConfig().set(path, parsed);
+                saveConfig();
+                reloadConfig();
+                startTasks();
+                refreshAllViewers();
+                raw(sender, "&aUpdated &f" + path + "&a.");
+            }
+            case "toggle" -> {
+                if (args.length != 2 || !args[1].startsWith("settings.")) { raw(sender, "&cUsage: /shadowxfp toggle settings.<path>"); return true; }
+                String path = args[1];
+                boolean next = !getConfig().getBoolean(path, false);
+                getConfig().set(path, next);
+                saveConfig();
+                reloadConfig();
+                startTasks();
+                refreshAllViewers();
+                raw(sender, "&a" + path + " = " + next);
             }
             case "reload" -> {
                 reloadConfig();
@@ -688,7 +728,7 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
 
     @Override
     public List<String> onTabComplete(CommandSender sender, Command command, String alias, String[] args) {
-        if (args.length == 1) return partial(List.of("help", "create", "connect", "disconnect", "connectall", "disconnectall", "remove", "join", "leave", "list", "chat", "gui", "stats", "balance", "deposit", "setbalance", "top", "advancement", "skin", "locator", "unlocator", "reload", "info"), args[0]);
+        if (args.length == 1) return partial(List.of("help", "create", "connect", "disconnect", "connectall", "disconnectall", "remove", "join", "leave", "list", "chat", "gui", "stats", "balance", "deposit", "setbalance", "top", "advancement", "skin", "locator", "unlocator", "set", "toggle", "reload", "info"), args[0]);
         if (args.length == 2 && Set.of("connect", "disconnect", "remove", "join", "leave", "chat", "stats", "balance", "deposit", "setbalance", "advancement", "skin", "locator", "unlocator").contains(args[0].toLowerCase(Locale.ROOT)))
             return partial(new ArrayList<>(fakePlayers.keySet()), args[1]);
         return Collections.emptyList();
