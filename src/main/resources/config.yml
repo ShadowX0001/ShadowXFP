@@ -11,7 +11,6 @@ settings:
     ping-max: 190
     display-name: "%prefix%&b%player%%suffix%"
     sync-interval-ticks: 10
-    protect-from-tab-removal: true
     # TAB's own %online% placeholder is overridden to include connected virtual players.
   server-list:
     enabled: true
@@ -28,9 +27,6 @@ settings:
     discord-notifications: true
     # Leave empty to use DiscordSRV Channels mapping: join, leave, then global fallback.
     discord-channel-id: ""
-    discord-embed:
-      enabled: true
-      avatar-url: "https://mc-heads.net/avatar/%player%/64"
   tpa:
     enabled: true
     commands: [tpa, tpahere, call]
@@ -61,7 +57,6 @@ settings:
     enabled: true
   locator:
     enabled: true
-    require-same-world: true
     # Fixed client-side waypoint. The command stores coordinates and world for reference.
   gui:
     title: "&8ShadowXFP &7» &bVirtual Players"
