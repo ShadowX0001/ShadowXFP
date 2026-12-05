@@ -373,14 +373,19 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
 
     private void discordNotice(String message, String discordGameChannel, FakeData fake) {
         if (!getConfig().getBoolean("settings.simulated-join-leave.discord-notifications", true)
+                || !getConfig().getBoolean("settings.simulated-join-leave.discord-webhook.enabled", true)
                 || !Bukkit.getPluginManager().isPluginEnabled("DiscordSRV")) return;
         try {
             Object discordSrv = Bukkit.getPluginManager().getPlugin("DiscordSRV");
-            ClassLoader loader = discordSrv.getClass().getClassLoader();
+            if (discordSrv == null) throw new IllegalStateException("DiscordSRV plugin instance is unavailable");
+
+            Object jda = discordSrv.getClass().getMethod("getJda").invoke(discordSrv);
+            if (jda == null) throw new IllegalStateException("DiscordSRV JDA is not ready yet");
+            ClassLoader jdaLoader = jda.getClass().getClassLoader();
+
             Object channel = null;
             String channelId = getConfig().getString("settings.simulated-join-leave.discord-channel-id", "").trim();
             if (!channelId.isEmpty()) {
-                Object jda = discordSrv.getClass().getMethod("getJda").invoke(discordSrv);
                 channel = jda.getClass().getMethod("getTextChannelById", String.class).invoke(jda, channelId);
             } else {
                 Method destination = discordSrv.getClass().getMethod(
@@ -391,7 +396,7 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
             }
             if (channel == null) {
                 getLogger().warning("DiscordSRV destination channel not found for '" + discordGameChannel
-                        + "' (also tried global/main). Check DiscordSRV Channels mapping.");
+                        + "'. Set settings.simulated-join-leave.discord-channel-id or check DiscordSRV Channels mapping.");
                 return;
             }
 
@@ -399,35 +404,23 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
             String avatar = getConfig().getString("settings.simulated-join-leave.discord-embed.avatar-url",
                     "https://mc-heads.net/avatar/%player%/64").replace("%player%", fake.name());
 
-            // DiscordSRV's WebhookUtil is the exact mechanism used for its player-style
-            // join cards: webhook display name + skin avatar. It does not require EmbedBuilder.
-            // Load every DiscordSRV/JDA type through DiscordSRV's own classloader.
-            Class<?> webhookUtil = Class.forName("github.scarsz.discordsrv.util.WebhookUtil", true, loader);
-            // Do not Class.forName JDA's MessageEmbed: DiscordSRV may load JDA
-            // through a separate library classloader, which caused the reported
-            // ClassNotFoundException even though WebhookUtil itself was available.
-            // The final argument is null, so match its parameter by type name only.
-            Method deliver = null;
-            for (Method method : webhookUtil.getMethods()) {
-                Class<?>[] p = method.getParameterTypes();
-                if (method.getName().equals("deliverMessage") && java.lang.reflect.Modifier.isStatic(method.getModifiers())
-                        && p.length == 5 && p[0].isInstance(channel) && p[1] == String.class
-                        && p[2] == String.class && p[3] == String.class
-                        && p[4].getSimpleName().equals("MessageEmbed")) {
-                    deliver = method;
-                    break;
-                }
-            }
-            if (deliver == null) throw new NoSuchMethodException(
-                    "DiscordSRV WebhookUtil.deliverMessage(TextChannel,String,String,String,MessageEmbed) not found; available overloads: "
-                    + java.util.Arrays.toString(webhookUtil.getMethods()));
+            // JDA is loaded as a library by DiscordSRV. Resolve its API types with
+            // the JDA runtime classloader, NOT DiscordSRV's plugin classloader.
+            Class<?> textChannelClass = Class.forName("net.dv8tion.jda.api.entities.TextChannel", true, jdaLoader);
+            Class<?> messageEmbedClass = Class.forName("net.dv8tion.jda.api.entities.MessageEmbed", true, jdaLoader);
+            Class<?> webhookUtil = Class.forName("github.scarsz.discordsrv.util.WebhookUtil", true,
+                    discordSrv.getClass().getClassLoader());
+            Method deliver = webhookUtil.getMethod("deliverMessage", textChannelClass,
+                    String.class, String.class, String.class, messageEmbedClass);
             deliver.invoke(null, channel, fake.name(), avatar, clean, null);
-            getLogger().info("DiscordSRV player-style webhook queued for virtual " + discordGameChannel + ": " + fake.name());
+            getLogger().info("DiscordSRV webhook accepted for virtual " + discordGameChannel + ": " + fake.name()
+                    + " (skin avatar: " + avatar + ")");
         } catch (Throwable ex) {
             Throwable cause = ex instanceof java.lang.reflect.InvocationTargetException invocation
                     && invocation.getCause() != null ? invocation.getCause() : ex;
             getLogger().severe("DiscordSRV virtual " + discordGameChannel + " notification failed: "
-                    + cause.getClass().getSimpleName() + ": " + cause.getMessage());
+                    + cause.getClass().getName() + ": " + cause.getMessage()
+                    + ". Check DiscordSRV JDA loader, Manage Webhooks permission, and channel mapping.");
         }
     }
 
