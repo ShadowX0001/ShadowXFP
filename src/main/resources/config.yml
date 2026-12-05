@@ -1,6 +1,7 @@
 settings:
   prefix: "&8[&bShadowXFP&8] &r"
   persist-players: true
+  persist-online-state: true
   tab:
     enabled: true
     header: "&8&m---------------- &b&lShadowXFP &8&m----------------"
