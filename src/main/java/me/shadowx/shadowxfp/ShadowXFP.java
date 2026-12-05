@@ -44,7 +44,7 @@ import java.util.stream.Collectors;
 public final class ShadowXFP extends JavaPlugin implements Listener {
     private final Map<String, FakeData> fakePlayers = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
     private final Map<UUID, Map<Integer, String>> openGuis = new HashMap<>();
-    private final Set<String> onlineFakePlayers = new TreeMap<>(String.CASE_INSENSITIVE_ORDER).keySet();
+    private final Set<String> onlineFakePlayers = new java.util.TreeSet<>(String.CASE_INSENSITIVE_ORDER);
     private final Random random = new Random();
     private File statsFile;
     private YamlConfiguration stats;
@@ -600,7 +600,7 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
                 getConfig().set("skins." + fake.name() + ".value", args[2]);
                 getConfig().set("skins." + fake.name() + ".signature", args.length >= 4 ? args[3] : "");
                 saveConfig();
-                for (Player viewer : Bukkit.getOnlinePlayers()) {
+                if (isFakeOnline(fake)) for (Player viewer : Bukkit.getOnlinePlayers()) {
                     sendTabRemove(viewer, fake);
                     sendTabAdd(viewer, fake);
                 }
