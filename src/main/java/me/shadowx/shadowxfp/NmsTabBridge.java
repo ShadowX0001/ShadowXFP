@@ -64,9 +64,7 @@ public final class NmsTabBridge {
         if(viewer==null||!viewer.isOnline())return;
         try{
             Object profile=createProfile(name,uuid);
-            Object display=componentClass.getMethod("literal",String.class)
-                    .invoke(null,LegacyComponentSerializer.legacySection().serialize(
-                            LegacyComponentSerializer.legacyAmpersand().deserialize(plugin.getTabDisplayName(name))));
+            Object display=toNmsComponent(plugin.getTabDisplayName(name));
             Object gameMode=Enum.valueOf((Class)gameTypeClass,"SURVIVAL");
             int min=Math.max(0,plugin.getConfig().getInt("settings.tab.ping-min",25));
             int max=Math.max(min,plugin.getConfig().getInt("settings.tab.ping-max",190));
@@ -105,6 +103,19 @@ public final class NmsTabBridge {
             Object packet=removeConstructor.newInstance(List.of(uuid));
             sendDirect(viewer,packet);
         }catch(Throwable ex){plugin.getLogger().warning("Native TAB remove failed: "+ex.getMessage());}
+    }
+
+    private Object toNmsComponent(String legacyText)throws Exception{
+        net.kyori.adventure.text.Component adventure=LegacyComponentSerializer.legacyAmpersand().deserialize(legacyText);
+        Class<?> paper=Class.forName("io.papermc.paper.adventure.PaperAdventure",false,loader);
+        for(Method method:paper.getDeclaredMethods()){
+            if(!Modifier.isStatic(method.getModifiers())||!method.getName().equals("asVanilla")
+                    ||method.getParameterCount()!=1||!method.getParameterTypes()[0].isInstance(adventure))continue;
+            try{method.setAccessible(true);}catch(Throwable ignored){}
+            Object result=method.invoke(null,adventure);
+            if(result!=null&&componentClass.isInstance(result))return result;
+        }
+        return componentClass.getMethod("literal",String.class).invoke(null,legacyText.replaceAll("(?i)&[0-9a-fk-orx]",""));
     }
 
     private Object createProfile(String name,UUID uuid)throws Exception{
