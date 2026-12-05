@@ -66,9 +66,7 @@ public final class NmsTabBridge {
             Object profile=createProfile(name,uuid);
             Object display=toNmsComponent(plugin.getTabDisplayName(name));
             Object gameMode=Enum.valueOf((Class)gameTypeClass,"SURVIVAL");
-            int min=Math.max(0,plugin.getConfig().getInt("settings.tab.ping-min",25));
-            int max=Math.max(min,plugin.getConfig().getInt("settings.tab.ping-max",190));
-            int ping=java.util.concurrent.ThreadLocalRandom.current().nextInt(min,max+1);
+            int ping=plugin.getFakePing(name);
             Object[] args=new Object[entryConstructor.getParameterCount()];
             for(int i=0;i<args.length;i++){
                 String field=entryNames==null?null:entryNames[i];
@@ -79,7 +77,7 @@ public final class NmsTabBridge {
                 else if(type==componentClass)args[i]=display;
                 else if("listed".equals(field))args[i]=true;
                 else if("showHat".equals(field))args[i]=true;
-                else if("listOrder".equals(field))args[i]=0;
+                else if("listOrder".equals(field))args[i]=32767;
                 else if("latency".equals(field))args[i]=ping;
                 else if(type==boolean.class)args[i]=false;
                 else if(type==int.class)args[i]=0;
