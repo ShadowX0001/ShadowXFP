@@ -369,56 +369,49 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
                     "https://mc-heads.net/avatar/%player%/64")
                     .replace("%player%", fake.name()).replace("%uuid%", fake.uuid().toString());
 
-            boolean embedEnabled = getConfig().getBoolean(
-                    "settings.simulated-join-leave.discord-embed.enabled", true);
-            if (embedEnabled) {
-                Class<?> builderType = Class.forName("net.dv8tion.jda.api.EmbedBuilder", true, loader);
-                Object builder = builderType.getConstructor().newInstance();
-                builderType.getMethod("setAuthor", String.class, String.class, String.class)
-                        .invoke(builder, clean, null, avatar);
-                Object embed = builderType.getMethod("build").invoke(builder);
-                Class<?> embedType = Class.forName("net.dv8tion.jda.api.entities.MessageEmbed", true, loader);
-
-                Method sendEmbeds = null;
-                for (Method method : channel.getClass().getMethods()) {
-                    if (!method.getName().equals("sendMessageEmbeds") || method.getParameterCount() != 1) continue;
-                    Class<?> parameter = method.getParameterTypes()[0];
-                    if ((parameter.isArray() && parameter.getComponentType().isAssignableFrom(embedType))
-                            || java.util.Collection.class.isAssignableFrom(parameter)) {
-                        sendEmbeds = method;
-                        break;
-                    }
+            // Do not load JDA classes from ShadowXFP's classloader. DiscordSRV shades/owns
+            // its JDA runtime, so direct EmbedBuilder loading causes ClassNotFoundException.
+            // Use DiscordSRV's own webhook utility: it sends the exact text as a message,
+            // with the fake player's username and skin avatar as the webhook identity.
+            boolean webhookEnabled = getConfig().getBoolean(
+                    "settings.simulated-join-leave.discord-webhook.enabled", true);
+            boolean delivered = false;
+            if (webhookEnabled) {
+                Class<?> webhookUtil = Class.forName("github.scarsz.discordsrv.util.WebhookUtil", true, loader);
+                for (Method method : webhookUtil.getMethods()) {
+                    Class<?>[] p = method.getParameterTypes();
+                    if (!method.getName().equals("deliverMessage") || p.length != 5
+                            || !p[0].isInstance(channel) || p[1] != String.class
+                            || p[2] != String.class || p[3] != String.class
+                            || !p[4].getSimpleName().equals("MessageEmbed")) continue;
+                    method.invoke(null, channel, fake.name(), avatar, clean, null);
+                    delivered = true;
+                    break;
                 }
-                if (sendEmbeds == null) throw new NoSuchMethodException("JDA sendMessageEmbeds API not found");
-                Object payload;
-                if (sendEmbeds.getParameterTypes()[0].isArray()) {
-                    Object array = java.lang.reflect.Array.newInstance(embedType, 1);
-                    java.lang.reflect.Array.set(array, 0, embed);
-                    payload = array;
-                } else {
-                    payload = java.util.List.of(embed);
-                }
-                Object action = sendEmbeds.invoke(channel, payload);
-                action.getClass().getMethod("queue").invoke(action);
-                getLogger().info("DiscordSRV embed queued for virtual " + discordGameChannel + ": " + fake.name());
+                if (!delivered) throw new NoSuchMethodException(
+                        "DiscordSRV WebhookUtil.deliverMessage(TextChannel,String,String,String,MessageEmbed) not found");
+                getLogger().info("DiscordSRV webhook message dispatched for virtual " + discordGameChannel
+                        + ": " + fake.name());
             } else {
-                Method sendMessage = null;
-                for (Method method : channel.getClass().getMethods()) {
-                    if (method.getName().equals("sendMessage") && method.getParameterCount() == 1
-                            && method.getParameterTypes()[0] == String.class) {
-                        sendMessage = method;
+                // Explicit opt-out of player webhook identity: use DiscordSRV's own text sender.
+                Class<?> discordUtil = Class.forName("github.scarsz.discordsrv.util.DiscordUtil", true, loader);
+                for (Method method : discordUtil.getMethods()) {
+                    Class<?>[] p = method.getParameterTypes();
+                    if (method.getName().equals("sendMessage") && p.length == 2
+                            && p[0].isInstance(channel) && p[1] == String.class) {
+                        method.invoke(null, channel, clean);
+                        delivered = true;
                         break;
                     }
                 }
-                if (sendMessage == null) throw new NoSuchMethodException("JDA sendMessage(String) API not found");
-                Object action = sendMessage.invoke(channel, clean);
-                action.getClass().getMethod("queue").invoke(action);
-                getLogger().info("DiscordSRV text notification queued for virtual " + discordGameChannel + ": " + fake.name());
+                if (!delivered) throw new NoSuchMethodException("DiscordSRV DiscordUtil.sendMessage(TextChannel,String) not found");
+                getLogger().info("DiscordSRV text message dispatched for virtual " + discordGameChannel
+                        + ": " + fake.name());
             }
         } catch (Throwable ex) {
             Throwable cause = ex instanceof java.lang.reflect.InvocationTargetException invocation
                     && invocation.getCause() != null ? invocation.getCause() : ex;
-            getLogger().warning("DiscordSRV virtual " + discordGameChannel + " notification failed: "
+            getLogger().severe("DiscordSRV virtual " + discordGameChannel + " notification failed: "
                     + cause.getClass().getSimpleName() + ": " + cause.getMessage());
         }
     }
