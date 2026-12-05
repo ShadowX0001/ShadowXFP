@@ -64,6 +64,7 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
         packetEventsReady = initializePacketBridge();
         Bukkit.getPluginManager().registerEvents(this, this);
         registerPlaceholderExpansion();
+        registerTabPlaceholders();
         refreshAllViewers();
         startTasks();
         getLogger().info("ShadowXFP enabled: " + fakePlayers.size() + " virtual profiles.");
@@ -159,6 +160,30 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
         }
     }
 
+    private void registerTabPlaceholders() {
+        if (!Bukkit.getPluginManager().isPluginEnabled("TAB")) return;
+        try {
+            Class<?> tabApiClass = Class.forName("me.neznamy.tab.api.TabAPI", true, getClass().getClassLoader());
+            Object tabApi = tabApiClass.getMethod("getInstance").invoke(null);
+            Object manager = tabApi.getClass().getMethod("getPlaceholderManager").invoke(tabApi);
+            Method register = manager.getClass().getMethod("registerServerPlaceholder",
+                    String.class, int.class, java.util.function.Supplier.class);
+            register.trySetAccessible();
+            java.util.function.Supplier<String> total = () ->
+                    String.valueOf(getRealOnlineCount() + getVirtualOnlineCount());
+            java.util.function.Supplier<String> real = () -> String.valueOf(getRealOnlineCount());
+            java.util.function.Supplier<String> fake = () -> String.valueOf(getVirtualOnlineCount());
+            register.invoke(manager, "%online%", 1000, total);
+            register.invoke(manager, "%serveronline%", 1000, total);
+            register.invoke(manager, "%shadowxfp_online%", 1000, total);
+            register.invoke(manager, "%shadowxfp_real_online%", 1000, real);
+            register.invoke(manager, "%shadowxfp_fake_online%", 1000, fake);
+            getLogger().info("TAB placeholders registered: %online% now includes virtual players.");
+        } catch (Throwable ex) {
+            getLogger().warning("Could not register TAB placeholders: " + ex.getMessage());
+        }
+    }
+
     private FakeData find(String name) {
         if (name == null) return null;
         return fakePlayers.get(name);
@@ -178,6 +203,8 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
     }
 
     private void refreshTabHeader(Player viewer) {
+        // TAB owns header/footer and scoreboard when installed. Do not overwrite its UI.
+        if (Bukkit.getPluginManager().isPluginEnabled("TAB")) return;
         if (!getConfig().getBoolean("settings.tab.enabled", true)) { viewer.setPlayerListHeaderFooter("", ""); return; }
         String header = color(getConfig().getString("settings.tab.header", ""));
         String footer = color(getConfig().getString("settings.tab.footer", ""));
@@ -391,7 +418,8 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
         if (getConfig().getBoolean("settings.activity.random-chat", true)
                 && random.nextInt(100) < clamp(getConfig().getInt("settings.activity.chat-chance-percent", 35))) {
             List<String> messages = getConfig().getStringList("settings.activity.messages");
-            if (!messages.isEmpty()) broadcast(messages.get(random.nextInt(messages.size())).replace("%player%", fake.name()));
+            if (!messages.isEmpty()) broadcast(formatFakeChat(fake,
+                    messages.get(random.nextInt(messages.size())).replace("%player%", fake.name())));
         }
         stats.set(key(fake) + ".playtime", stats.getLong(key(fake) + ".playtime") + Math.max(1L, getConfig().getLong("settings.activity.interval-seconds", 180L) / 60L));
         saveStats();
@@ -684,7 +712,7 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
                 if (args.length < 3) { raw(sender, "&cUsage: /shadowxfp chat <name> <message>"); return true; }
                 FakeData fake = find(args[1]);
                 if (fake == null) { msg(sender, "messages.not-found", "&cNot found."); return true; }
-                broadcast("&7[&b" + fake.name() + "&7] &f" + String.join(" ", Arrays.copyOfRange(args, 2, args.length)));
+                broadcast(formatFakeChat(fake, String.join(" ", Arrays.copyOfRange(args, 2, args.length))));
             }
             case "gui" -> {
                 if (sender instanceof Player player) openGui(player);
