@@ -414,8 +414,8 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
                     "settings.simulated-join-leave.discord-embed.avatar-url",
                     "https://mc-heads.net/avatar/%player%/64").replace("%player%", fake.name());
 
-            Class<?> textChannelClass = Class.forName("net.dv8tion.jda.api.entities.TextChannel", true, jdaLoader);
-            Class<?> messageEmbedClass = Class.forName("net.dv8tion.jda.api.entities.MessageEmbed", true, jdaLoader);
+            Class<?> textChannelClass = Class.forName("net.dv8tion.jda.api.entities.TextChannel", true, discordSrv.getClass().getClassLoader());
+            Class<?> messageEmbedClass = Class.forName("net.dv8tion.jda.api.entities.MessageEmbed", true, discordSrv.getClass().getClassLoader());
             Class<?> webhookUtil = Class.forName("github.scarsz.discordsrv.util.WebhookUtil", true,
                     discordSrv.getClass().getClassLoader());
             Method deliver = webhookUtil.getMethod("deliverMessage", textChannelClass,
@@ -658,6 +658,8 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
             refreshTabHeader(viewer);
         }
         stats.set(key(fake), null);
+        fakePings.remove(fake.name().toLowerCase(Locale.ROOT));
+        lastActivityMessages.remove(fake.name().toLowerCase(Locale.ROOT));
         getConfig().set("skins." + fake.name(), null);
         getConfig().set("locator." + fake.name(), null);
         savePlayers();
@@ -882,7 +884,7 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
                 raw(sender, "&aSkin texture saved for &f" + fake.name() + "&a. Reconnect clients if it does not refresh.");
             }
             case "locator" -> {
-                if (args.length != 2 && args.length < 5) { raw(sender, "&cUsage: /shadowxfp locator <name> [x y z]"); return true; }
+                if (args.length != 2 && args.length != 3 && args.length != 4 && args.length != 5 && args.length != 6) { raw(sender, "&cUsage: /shadowxfp locator <name> [x y z] | world <world> | <world> <x> <y> <z>"); return true; }
                 FakeData fake = find(args[1]);
                 if (fake == null) { msg(sender, "messages.not-found", "&cNot found."); return true; }
                 try {
@@ -893,11 +895,27 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
                         getConfig().set(path + ".y", player.getLocation().getBlockY());
                         getConfig().set(path + ".z", player.getLocation().getBlockZ());
                         getConfig().set(path + ".world", player.getWorld().getName());
-                    } else {
+                    } else if (args.length == 4 && args[2].equalsIgnoreCase("world")) {
+                        org.bukkit.World targetWorld = Bukkit.getWorld(args[3]);
+                        if (targetWorld == null) { raw(sender, "&cWorld not found: " + args[3]); return true; }
+                        getConfig().set(path + ".world", targetWorld.getName());
+                    } else if (args.length == 3 && Bukkit.getWorld(args[2]) != null) {
+                        getConfig().set(path + ".world", Bukkit.getWorld(args[2]).getName());
+                    } else if (args.length == 5) {
                         getConfig().set(path + ".x", Integer.parseInt(args[2]));
                         getConfig().set(path + ".y", Integer.parseInt(args[3]));
                         getConfig().set(path + ".z", Integer.parseInt(args[4]));
                         if (sender instanceof Player player) getConfig().set(path + ".world", player.getWorld().getName());
+                    } else if (args.length == 6) {
+                        org.bukkit.World targetWorld = Bukkit.getWorld(args[2]);
+                        if (targetWorld == null) { raw(sender, "&cWorld not found: " + args[2]); return true; }
+                        getConfig().set(path + ".world", targetWorld.getName());
+                        getConfig().set(path + ".x", Integer.parseInt(args[3]));
+                        getConfig().set(path + ".y", Integer.parseInt(args[4]));
+                        getConfig().set(path + ".z", Integer.parseInt(args[5]));
+                    } else {
+                        raw(sender, "&cUsage: /shadowxfp locator <name> [x y z] | world <world> | <world> <x> <y> <z>");
+                        return true;
                     }
                     saveConfig();
                     for (Player viewer : Bukkit.getOnlinePlayers()) sendWaypoint(viewer, fake, true);
