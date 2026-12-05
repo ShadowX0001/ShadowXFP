@@ -159,6 +159,46 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
     public int getVirtualProfileCount() { return fakePlayers.size(); }
     public int getRealOnlineCount() { return Bukkit.getOnlinePlayers().size(); }
 
+    /**
+     * Return the fake profile's tab-list sort key using the same GROUPS order
+     * configured in plugins/TAB/config.yml. Lower listOrder values are placed first.
+     */
+    public int getFakeTabListOrder(String playerName) {
+        String group = getConfig().getString("settings.default-group", "member");
+        if (Bukkit.getPluginManager().isPluginEnabled("LuckPerms")) {
+            try {
+                FakeData fake = find(playerName);
+                if (fake != null) {
+                    Class<?> provider = Class.forName("net.luckperms.api.LuckPermsProvider");
+                    Object api = provider.getMethod("get").invoke(null);
+                    Object manager = api.getClass().getMethod("getUserManager").invoke(api);
+                    Object user = manager.getClass().getMethod("getUser", UUID.class).invoke(manager, fake.uuid());
+                    if (user != null) group = String.valueOf(user.getClass().getMethod("getPrimaryGroup").invoke(user));
+                }
+            } catch (Throwable ex) {
+                getLogger().fine("Could not resolve fake player's LuckPerms group for TAB ordering: " + ex.getMessage());
+            }
+        }
+        org.bukkit.plugin.Plugin tab = Bukkit.getPluginManager().getPlugin("TAB");
+        if (tab == null) return 30000;
+        try {
+            File tabConfigFile = new File(tab.getDataFolder(), "config.yml");
+            YamlConfiguration tabConfig = YamlConfiguration.loadConfiguration(tabConfigFile);
+            for (String rule : tabConfig.getStringList("scoreboard-teams.sorting-types")) {
+                if (rule == null || !rule.regionMatches(true, 0, "GROUPS:", 0, 7)) continue;
+                String[] groups = rule.substring(7).split(",");
+                for (int i = 0; i < groups.length; i++) {
+                    if (groups[i].trim().equalsIgnoreCase(group)) return Math.min(30000, i * 10 + 1);
+                }
+                // An unlisted group belongs after every explicitly ordered rank.
+                return Math.min(30000, groups.length * 10 + 1);
+            }
+        } catch (Throwable ex) {
+            getLogger().fine("Could not read TAB sorting order: " + ex.getMessage());
+        }
+        return 30000;
+    }
+
     public int getFakePing(String name) {
         String key = name.toLowerCase(Locale.ROOT);
         int min = Math.max(0, getConfig().getInt("settings.tab.ping-min", 25));
@@ -391,21 +431,36 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
         try {
             Object discordSrv = Bukkit.getPluginManager().getPlugin("DiscordSRV");
             if (discordSrv == null) throw new IllegalStateException("DiscordSRV plugin instance is unavailable");
-
             Object jda = discordSrv.getClass().getMethod("getJda").invoke(discordSrv);
             if (jda == null) throw new IllegalStateException("DiscordSRV JDA is not ready yet");
-            ClassLoader jdaLoader = jda.getClass().getClassLoader();
 
             Object channel = null;
             String channelId = getConfig().getString("settings.simulated-join-leave.discord-channel-id", "").trim();
             if (!channelId.isEmpty()) {
-                channel = jda.getClass().getMethod("getTextChannelById", String.class).invoke(jda, channelId);
+                // Resolve the channel through the live JDA instance; avoid linking to JDA's
+                // version-specific TextChannel class (DiscordSRV may bundle/relocate JDA).
+                for (Method method : jda.getClass().getMethods()) {
+                    if ((method.getName().equals("getTextChannelById") || method.getName().equals("getGuildChannelById"))
+                            && method.getParameterCount() == 1 && method.getParameterTypes()[0] == String.class) {
+                        channel = method.invoke(jda, channelId);
+                        if (channel != null) break;
+                    }
+                }
             } else {
-                Method destination = discordSrv.getClass().getMethod(
-                        "getDestinationTextChannelForGameChannelName", String.class);
-                channel = destination.invoke(discordSrv, discordGameChannel);
-                if (channel == null) channel = destination.invoke(discordSrv, "global");
-                if (channel == null) channel = discordSrv.getClass().getMethod("getMainTextChannel").invoke(discordSrv);
+                Method destination = Arrays.stream(discordSrv.getClass().getMethods())
+                        .filter(m -> m.getName().equals("getDestinationTextChannelForGameChannelName")
+                                && m.getParameterCount() == 1 && m.getParameterTypes()[0] == String.class)
+                        .findFirst().orElse(null);
+                if (destination != null) {
+                    channel = destination.invoke(discordSrv, discordGameChannel);
+                    if (channel == null) channel = destination.invoke(discordSrv, "global");
+                }
+                if (channel == null) {
+                    Method main = Arrays.stream(discordSrv.getClass().getMethods())
+                            .filter(m -> m.getName().equals("getMainTextChannel") && m.getParameterCount() == 0)
+                            .findFirst().orElse(null);
+                    if (main != null) channel = main.invoke(discordSrv);
+                }
             }
             if (channel == null) {
                 getLogger().warning("DiscordSRV destination channel not found for '" + discordGameChannel
@@ -414,7 +469,6 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
             }
 
             String eventKey = discordGameChannel.equalsIgnoreCase("leave") ? "leave" : "join";
-            String fallbackText = ChatColor.stripColor(color(message));
             String embedText = getConfig().getString(
                     "settings.simulated-join-leave.discord-embed." + eventKey + "-message",
                     eventKey.equals("leave") ? "%player% left the server" : "%player% joined the server")
@@ -423,42 +477,46 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
                     "settings.simulated-join-leave.discord-embed.avatar-url",
                     "https://mc-heads.net/avatar/%player%/64").replace("%player%", fake.name());
 
-            Class<?> textChannelClass = Class.forName("net.dv8tion.jda.api.entities.TextChannel", true, discordSrv.getClass().getClassLoader());
-            Class<?> messageEmbedClass = Class.forName("net.dv8tion.jda.api.entities.MessageEmbed", true, discordSrv.getClass().getClassLoader());
-            Class<?> webhookUtil = Class.forName("github.scarsz.discordsrv.util.WebhookUtil", true,
-                    discordSrv.getClass().getClassLoader());
-            Method deliver = webhookUtil.getMethod("deliverMessage", textChannelClass,
-                    String.class, String.class, String.class, messageEmbedClass);
-
+            ClassLoader discordLoader = discordSrv.getClass().getClassLoader();
             Object selfUser = jda.getClass().getMethod("getSelfUser").invoke(jda);
             String botName = String.valueOf(selfUser.getClass().getMethod("getName").invoke(selfUser));
             String botAvatar = String.valueOf(selfUser.getClass().getMethod("getEffectiveAvatarUrl").invoke(selfUser));
-
+            Object embed = null;
             if (getConfig().getBoolean("settings.simulated-join-leave.discord-embed.enabled", true)) {
-                Class<?> embedBuilderClass = Class.forName("net.dv8tion.jda.api.EmbedBuilder", true, jdaLoader);
+                Class<?> embedBuilderClass = Class.forName("net.dv8tion.jda.api.EmbedBuilder", true, jda.getClass().getClassLoader());
                 Object builder = embedBuilderClass.getConstructor().newInstance();
                 String colorPath = "settings.simulated-join-leave.discord-embed." + eventKey + "-color";
                 String colorValue = getConfig().getString(colorPath,
                         eventKey.equals("leave") ? "#ff0000" : "#00ff00");
-                java.awt.Color embedColor = java.awt.Color.decode(colorValue);
-                embedBuilderClass.getMethod("setColor", java.awt.Color.class).invoke(builder, embedColor);
+                embedBuilderClass.getMethod("setColor", java.awt.Color.class).invoke(builder, java.awt.Color.decode(colorValue));
                 embedBuilderClass.getMethod("setAuthor", String.class, String.class, String.class)
                         .invoke(builder, embedText, null, playerAvatar);
-                Object embed = embedBuilderClass.getMethod("build").invoke(builder);
-                // Match DiscordSRV's normal join/leave style: bot identity + colored embed,
-                // with the player's skin head shown as the embed author icon.
-                deliver.invoke(null, channel, botName, playerAvatar, "", embed);
-            } else {
-                deliver.invoke(null, channel, botName, botAvatar,
-                        embedText.isBlank() ? fallbackText : embedText, null);
+                embed = embedBuilderClass.getMethod("build").invoke(builder);
             }
-            getLogger().info("DiscordSRV " + eventKey + " embed delivered for virtual player: " + fake.name());
+
+            // Discover DiscordSRV's webhook method by the actual runtime channel/Embed types.
+            // This works across DiscordSRV/JDA releases where TextChannel's classloader or
+            // method signature differs, and avoids Class.forName("...TextChannel").
+            Class<?> webhookUtil = Class.forName("github.scarsz.discordsrv.util.WebhookUtil", true, discordLoader);
+            Method deliver = Arrays.stream(webhookUtil.getMethods())
+                    .filter(m -> m.getName().equals("deliverMessage") && m.getParameterCount() == 5
+                            && m.getParameterTypes()[0].isInstance(channel)
+                            && m.getParameterTypes()[1] == String.class
+                            && m.getParameterTypes()[2] == String.class
+                            && m.getParameterTypes()[3] == String.class
+                            && (embed == null || m.getParameterTypes()[4].isInstance(embed)))
+                    .findFirst().orElseThrow(() -> new NoSuchMethodException(
+                            "No compatible DiscordSRV WebhookUtil.deliverMessage method for runtime channel "
+                                    + channel.getClass().getName()));
+            if (embed != null) deliver.invoke(null, channel, botName, playerAvatar, "", embed);
+            else deliver.invoke(null, channel, botName, botAvatar, embedText, null);
+            getLogger().info("DiscordSRV " + eventKey + " notification delivered for virtual player: " + fake.name());
         } catch (Throwable ex) {
             Throwable cause = ex instanceof java.lang.reflect.InvocationTargetException invocation
                     && invocation.getCause() != null ? invocation.getCause() : ex;
             getLogger().severe("DiscordSRV virtual " + discordGameChannel + " notification failed: "
                     + cause.getClass().getName() + ": " + cause.getMessage()
-                    + ". Check DiscordSRV JDA loader, Manage Webhooks permission, and channel mapping.");
+                    + ". Verify DiscordSRV bot readiness, channel mapping/ID, and Manage Webhooks permission.");
         }
     }
 
