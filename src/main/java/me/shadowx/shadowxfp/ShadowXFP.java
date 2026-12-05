@@ -54,6 +54,7 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
     private boolean packetEventsReady;
     private Object packetBridge;
     private Object nmsTabBridge;
+    private String nativeTabStatus = "not initialized";
 
     private record FakeData(String name, UUID uuid) {}
 
@@ -245,10 +246,13 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
         try {
             Class<?> bridge = Class.forName("me.shadowx.shadowxfp.NmsTabBridge", true, getClass().getClassLoader());
             nmsTabBridge = bridge.getConstructor(ShadowXFP.class).newInstance(this);
+            nativeTabStatus = "initialized";
             getLogger().info("Native Paper TAB entry bridge initialized.");
         } catch (Throwable ex) {
             nmsTabBridge = null;
-            getLogger().severe("Native Paper TAB bridge unavailable: " + ex.getClass().getSimpleName() + ": " + ex.getMessage());
+            Throwable cause = ex instanceof java.lang.reflect.InvocationTargetException invocation && invocation.getCause() != null ? invocation.getCause() : ex;
+            nativeTabStatus = cause.getClass().getSimpleName() + ": " + String.valueOf(cause.getMessage());
+            getLogger().severe("Native Paper TAB bridge unavailable: " + nativeTabStatus);
         }
     }
 
@@ -927,8 +931,10 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
             case "info" -> {
                 raw(sender, "&bShadowXFP &7v" + getDescription().getVersion());
                 raw(sender, "&7Virtual profiles: &f" + fakePlayers.size());
-                raw(sender, "&7PacketEvents locator: " + (packetEventsReady ? "&aenabled" : "&cnot available"));
-                raw(sender, "&7Native Paper TAB: " + (nmsTabBridge != null ? "&ainitialized" : "&cnot initialized"));
+                raw(sender, "&7TAB plugin: " + (Bukkit.getPluginManager().isPluginEnabled("TAB") ? "&a" + Bukkit.getPluginManager().getPlugin("TAB").getDescription().getVersion() : "&cnot installed"));
+                raw(sender, "&7Native Paper TAB bridge: " + (nmsTabBridge != null ? "&aready" : "&cFAILED: " + nativeTabStatus));
+                raw(sender, "&7PacketEvents locator: " + (packetEventsReady ? "&aenabled" : "&cnot installed/unavailable"));
+                raw(sender, "&7DiscordSRV: " + (Bukkit.getPluginManager().isPluginEnabled("DiscordSRV") ? "&aenabled" : "&cnot installed"));
                 raw(sender, "&7Connected virtual profiles: &f" + onlineFakePlayers.size());
                 raw(sender, "&7PlaceholderAPI: " + (Bukkit.getPluginManager().isPluginEnabled("PlaceholderAPI") ? "&aenabled" : "&cnot installed"));
                 raw(sender, "&7Virtual records are not Bukkit Player entities and cannot physically move or teleport.");
