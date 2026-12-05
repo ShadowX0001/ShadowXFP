@@ -50,6 +50,7 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
     private YamlConfiguration stats;
     private BukkitTask activityTask;
     private BukkitTask economyTask;
+    private BukkitTask tabSyncTask;
     private boolean packetEventsReady;
     private Object packetBridge;
 
@@ -62,6 +63,7 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
         loadPlayers();
         packetEventsReady = initializePacketBridge();
         Bukkit.getPluginManager().registerEvents(this, this);
+        registerPlaceholderExpansion();
         refreshAllViewers();
         startTasks();
         getLogger().info("ShadowXFP enabled: " + fakePlayers.size() + " virtual profiles.");
@@ -73,6 +75,7 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
     @Override
     public void onDisable() {
         cancelTasks();
+        if (tabSyncTask != null) tabSyncTask.cancel();
         for (Player viewer : Bukkit.getOnlinePlayers()) {
             for (FakeData fake : fakePlayers.values()) { sendWaypoint(viewer, fake, false); sendTabRemove(viewer, fake); }
             viewer.setPlayerListHeaderFooter("", "");
@@ -139,6 +142,22 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
     private void broadcast(String text) { Bukkit.broadcastMessage(color(text)); }
 
     private boolean isFakeOnline(FakeData fake) { return onlineFakePlayers.contains(fake.name()); }
+
+    public int getVirtualOnlineCount() { return onlineFakePlayers.size(); }
+    public int getVirtualProfileCount() { return fakePlayers.size(); }
+    public int getRealOnlineCount() { return Bukkit.getOnlinePlayers().size(); }
+
+    private void registerPlaceholderExpansion() {
+        if (!Bukkit.getPluginManager().isPluginEnabled("PlaceholderAPI")) return;
+        try {
+            Class<?> type = Class.forName("me.shadowx.shadowxfp.ShadowXFPExpansion", true, getClass().getClassLoader());
+            Object expansion = type.getConstructor(ShadowXFP.class).newInstance(this);
+            Object registered = type.getMethod("register").invoke(expansion);
+            getLogger().info("PlaceholderAPI expansion registration: " + registered);
+        } catch (Throwable ex) {
+            getLogger().warning("PlaceholderAPI expansion could not be registered: " + ex.getMessage());
+        }
+    }
 
     private FakeData find(String name) {
         if (name == null) return null;
@@ -257,6 +276,8 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
 
     private void startTasks() {
         cancelTasks();
+        if (tabSyncTask != null) tabSyncTask.cancel();
+        tabSyncTask = Bukkit.getScheduler().runTaskTimer(this, this::syncVirtualPlayers, 40L, 100L);
         if (getConfig().getBoolean("settings.activity.enabled", true)) {
             long interval = Math.max(20L, getConfig().getLong("settings.activity.interval-seconds", 180L)) * 20L;
             activityTask = Bukkit.getScheduler().runTaskTimer(this, this::runRandomActivity, interval, interval);
@@ -272,6 +293,18 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
         if (economyTask != null) economyTask.cancel();
         activityTask = null;
         economyTask = null;
+    }
+
+    private void syncVirtualPlayers() {
+        if (!packetEventsReady) return;
+        for (Player viewer : Bukkit.getOnlinePlayers()) {
+            refreshTabHeader(viewer);
+            for (FakeData fake : fakePlayers.values()) {
+                if (!isFakeOnline(fake)) continue;
+                if (getConfig().getBoolean("settings.tab.enabled", true)) sendTabAdd(viewer, fake);
+                sendWaypoint(viewer, fake, true);
+            }
+        }
     }
 
     private void runRandomActivity() {
@@ -313,7 +346,7 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
 
     @EventHandler
     public void onJoin(PlayerJoinEvent event) {
-        Bukkit.getScheduler().runTask(this, () -> {
+        Bukkit.getScheduler().runTaskLater(this, () -> {
             Player player = event.getPlayer();
             refreshTabHeader(player);
             if (packetEventsReady) {
@@ -323,7 +356,7 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
                     sendWaypoint(player, fake, true);
                 }
             }
-        });
+        }, 20L);
     }
 
     @EventHandler(priority = EventPriority.HIGH)
@@ -655,10 +688,12 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
                         getConfig().set(path + ".x", player.getLocation().getBlockX());
                         getConfig().set(path + ".y", player.getLocation().getBlockY());
                         getConfig().set(path + ".z", player.getLocation().getBlockZ());
+                        getConfig().set(path + ".world", player.getWorld().getName());
                     } else {
                         getConfig().set(path + ".x", Integer.parseInt(args[2]));
                         getConfig().set(path + ".y", Integer.parseInt(args[3]));
                         getConfig().set(path + ".z", Integer.parseInt(args[4]));
+                        if (sender instanceof Player player) getConfig().set(path + ".world", player.getWorld().getName());
                     }
                     saveConfig();
                     for (Player viewer : Bukkit.getOnlinePlayers()) sendWaypoint(viewer, fake, true);
@@ -719,6 +754,7 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
                 raw(sender, "&7Virtual profiles: &f" + fakePlayers.size());
                 raw(sender, "&7PacketEvents TAB: " + (packetEventsReady ? "&aenabled" : "&cnot installed"));
                 raw(sender, "&7Connected virtual profiles: &f" + onlineFakePlayers.size());
+                raw(sender, "&7PlaceholderAPI: " + (Bukkit.getPluginManager().isPluginEnabled("PlaceholderAPI") ? "&aenabled" : "&cnot installed"));
                 raw(sender, "&7Virtual records are not Bukkit Player entities and cannot physically move or teleport.");
             }
             default -> raw(sender, "&cUnknown subcommand. Use /shadowxfp help");
