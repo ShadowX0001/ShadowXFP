@@ -350,7 +350,8 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
                 Object jda = discordSrv.getClass().getMethod("getJda").invoke(discordSrv);
                 channel = jda.getClass().getMethod("getTextChannelById", String.class).invoke(jda, channelId);
             } else {
-                Method destination = discordSrv.getClass().getMethod("getDestinationTextChannelForGameChannelName", String.class);
+                Method destination = discordSrv.getClass().getMethod(
+                        "getDestinationTextChannelForGameChannelName", String.class);
                 channel = destination.invoke(discordSrv, discordGameChannel);
                 if (channel == null) channel = destination.invoke(discordSrv, "global");
                 if (channel == null) channel = discordSrv.getClass().getMethod("getMainTextChannel").invoke(discordSrv);
@@ -359,33 +360,65 @@ public final class ShadowXFP extends JavaPlugin implements Listener {
                 getLogger().warning("DiscordSRV has no destination channel for '" + discordGameChannel + "'.");
                 return;
             }
+
             String clean = ChatColor.stripColor(color(message));
+            ClassLoader loader = discordSrv.getClass().getClassLoader();
+            Class<?> builderType = Class.forName("net.dv8tion.jda.api.EmbedBuilder", true, loader);
+            Object builder = builderType.getConstructor().newInstance();
+            String avatar = getConfig().getString(
+                    "settings.simulated-join-leave.discord-embed.avatar-url",
+                    "https://mc-heads.net/avatar/%player%/64")
+                    .replace("%player%", fake.name()).replace("%uuid%", fake.uuid().toString());
+            builderType.getMethod("setAuthor", String.class, String.class, String.class)
+                    .invoke(builder, clean, null, avatar);
+            Object embed = builderType.getMethod("build").invoke(builder);
+
+            // DiscordSRV's webhook utility is what gives real join embeds their player-name
+            // webhook identity and skin avatar. Sending through JDA directly uses the bot identity.
+            boolean sent = false;
             if (getConfig().getBoolean("settings.simulated-join-leave.discord-embed.enabled", true)) {
                 try {
-                    ClassLoader loader = discordSrv.getClass().getClassLoader();
-                    Class<?> builderType = Class.forName("net.dv8tion.jda.api.EmbedBuilder", true, loader);
-                    Class<?> embedType = Class.forName("net.dv8tion.jda.api.entities.MessageEmbed", true, loader);
-                    Object builder = builderType.getConstructor().newInstance();
-                    String avatar = getConfig().getString("settings.simulated-join-leave.discord-embed.avatar-url",
-                            "https://mc-heads.net/avatar/%player%/64").replace("%player%", fake.name())
-                            .replace("%uuid%", fake.uuid().toString());
-                    builderType.getMethod("setAuthor", String.class, String.class, String.class)
-                            .invoke(builder, fake.name(), null, avatar);
-                    builderType.getMethod("setDescription", CharSequence.class).invoke(builder, clean);
-                    Object embed = builderType.getMethod("build").invoke(builder);
-                    Object embeds = java.lang.reflect.Array.newInstance(embedType, 1);
-                    java.lang.reflect.Array.set(embeds, 0, embed);
-                    Object action = channel.getClass().getMethod("sendMessageEmbeds", embeds.getClass()).invoke(channel, embeds);
-                    action.getClass().getMethod("queue").invoke(action);
-                    return;
-                } catch (Throwable embedError) {
-                    getLogger().fine("DiscordSRV rich embed unavailable; using text fallback: " + embedError.getMessage());
+                    Class<?> webhookUtil = Class.forName(
+                            "github.scarsz.discordsrv.util.WebhookUtil", true, loader);
+                    org.bukkit.OfflinePlayer offline = Bukkit.getOfflinePlayer(fake.name());
+                    for (Method method : webhookUtil.getMethods()) {
+                        Class<?>[] types = method.getParameterTypes();
+                        if (!java.lang.reflect.Modifier.isStatic(method.getModifiers())
+                                || !method.getName().equals("deliverMessage") || types.length != 5
+                                || !types[0].isInstance(channel) || !types[1].isInstance(offline)
+                                || types[2] != String.class || types[3] != String.class
+                                || !java.util.Collection.class.isAssignableFrom(types[4])) continue;
+                        method.invoke(null, channel, offline, fake.name(), "", java.util.List.of(embed));
+                        sent = true;
+                        break;
+                    }
+                } catch (Throwable webhookError) {
+                    getLogger().warning("DiscordSRV webhook delivery unavailable: " + webhookError.getMessage());
                 }
             }
-            Object action = channel.getClass().getMethod("sendMessage", CharSequence.class).invoke(channel, clean);
-            action.getClass().getMethod("queue").invoke(action);
-        } catch (ReflectiveOperationException | LinkageError ex) {
-            getLogger().warning("DiscordSRV notification failed: " + ex.getMessage());
+
+            // Fallback remains an embed; never silently downgrade to the old plain-text message.
+            if (!sent) {
+                Class<?> embedType = Class.forName("net.dv8tion.jda.api.entities.MessageEmbed", true, loader);
+                Object embeds = java.lang.reflect.Array.newInstance(embedType, 1);
+                java.lang.reflect.Array.set(embeds, 0, embed);
+                Method sendEmbeds = null;
+                for (Method method : channel.getClass().getMethods()) {
+                    if (!method.getName().equals("sendMessageEmbeds") || method.getParameterCount() != 1) continue;
+                    Class<?> parameter = method.getParameterTypes()[0];
+                    if ((parameter.isArray() && parameter.getComponentType().isAssignableFrom(embedType))
+                            || java.util.Collection.class.isAssignableFrom(parameter)) {
+                        sendEmbeds = method;
+                        break;
+                    }
+                }
+                if (sendEmbeds == null) throw new NoSuchMethodException("No compatible sendMessageEmbeds method");
+                Object payload = sendEmbeds.getParameterTypes()[0].isArray() ? embeds : java.util.List.of(embed);
+                Object action = sendEmbeds.invoke(channel, payload);
+                action.getClass().getMethod("queue").invoke(action);
+            }
+        } catch (Throwable ex) {
+            getLogger().warning("DiscordSRV rich join/leave notification failed: " + ex.getMessage());
         }
     }
 
