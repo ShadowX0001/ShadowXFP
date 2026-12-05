@@ -9,7 +9,7 @@ settings:
     display-ping: 42
     ping-min: 25
     ping-max: 190
-    display-name: "%prefix%&b%player%%suffix%"
+    display-name: "%prefix%&f%player%%suffix%"
     sync-interval-ticks: 10
     # TAB's own %online% placeholder is overridden to include connected virtual players.
   server-list:
@@ -19,6 +19,7 @@ settings:
   chat:
     format: "%prefix%&f%player%%suffix%&8: &f%message%"
   default-group: member
+  default-rank-prefix: "&a[MEMBER] "
   assign-luckperms-group: true
   simulated-join-leave:
     broadcast: true
@@ -59,6 +60,20 @@ settings:
       - "Anyone online?"
       - "Hello everyone!"
       - "Nice day on the server."
+      - "Anyone up for a survival run?"
+      - "I am gathering resources today."
+      - "Where is everyone hanging out?"
+      - "This spawn looks great."
+      - "Does anyone need help?"
+      - "I found something interesting."
+      - "Good game everyone!"
+      - "What are you building?"
+      - "I will be around for a bit."
+      - "The server is lively today."
+      - "Anyone exploring the nether?"
+      - "I am going to work on my base."
+      - "That was a close one."
+      - "See you around!"
     advancements:
       - "story/mine_stone"
       - "story/iron_tools"
@@ -69,7 +84,8 @@ settings:
     enabled: true
   locator:
     enabled: true
-    # Fixed client-side waypoint. The command stores coordinates and world for reference.
+    require-same-world: false
+    # Keep the marker tracked after switching worlds; set true to restrict it to its saved world.
   gui:
     title: "&8ShadowXFP &7» &bVirtual Players"
     rows: 6

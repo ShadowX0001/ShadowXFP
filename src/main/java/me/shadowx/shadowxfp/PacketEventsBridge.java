@@ -69,8 +69,7 @@ public final class PacketEventsBridge {
                     props.add(property);
                 }catch(ReflectiveOperationException ex){plugin.getLogger().warning("Skin property failed for "+name+": "+ex.getMessage());}
             }
-            int min=Math.max(0,c.getInt("settings.tab.ping-min",25)),max=Math.max(min,c.getInt("settings.tab.ping-max",190));
-            int ping=ThreadLocalRandom.current().nextInt(min,max+1);
+            int ping=plugin.getFakePing(name);
             var info=new WrapperPlayServerPlayerInfoUpdate.PlayerInfo(profile,true,ping,GameMode.SURVIVAL,
                     LegacyComponentSerializer.legacySection().deserialize(plugin.getTabDisplayName(name)),null,0,true);
             var packet=new WrapperPlayServerPlayerInfoUpdate(EnumSet.of(
