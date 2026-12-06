@@ -77,7 +77,7 @@ public final class NmsTabBridge {
                 else if(type==componentClass)args[i]=display;
                 else if("listed".equals(field))args[i]=true;
                 else if("showHat".equals(field))args[i]=true;
-                else if("listOrder".equals(field))args[i]=32767;
+                else if("listOrder".equals(field))args[i]=plugin.getFakeTabListOrder(name);
                 else if("latency".equals(field))args[i]=ping;
                 else if(type==boolean.class)args[i]=false;
                 else if(type==int.class)args[i]=0;
